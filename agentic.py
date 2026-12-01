@@ -433,6 +433,10 @@ def cmd_serve(a) -> None:
         os.execvpe(str(cmd[0]), [str(c) for c in cmd], env)
     RUN.mkdir(exist_ok=True)
     log = open(RUN / "llm.log", "ab")
+    log.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} starting: {' '.join(map(str, cmd))}\n"
+              .replace(key, "<api-key>").encode())
+    log.flush()
+    start = log.tell()
     p = subprocess.Popen([str(c) for c in cmd], env=env, stdout=log, stderr=log,
                          start_new_session=True)
     (RUN / "llm.pid").write_text(str(p.pid))
@@ -442,8 +446,14 @@ def cmd_serve(a) -> None:
             say(f"ready: {API} (model alias 'local-coder')")
             return
         if p.poll() is not None:
-            sys.exit("server exited early; see run/llm.log (out of GPU memory? try --ctx 16384 "
-                     "or LLM_PROFILE=coder30b-lite)")
+            log.close()
+            with open(RUN / "llm.log", "rb") as fh:
+                fh.seek(start)
+                tail = fh.read().decode(errors="replace").strip().splitlines()[-30:]
+            print("\n".join(["----- end of run/llm.log -----", *tail, "-------------------------------"]))
+            sys.exit(f"server exited early (exit code {p.returncode}); the log above says why. If it "
+                     "mentions memory (out of memory / cudaMalloc failed), try --ctx 16384 or "
+                     "LLM_PROFILE=coder30b-lite.")
         time.sleep(1)
     sys.exit("server did not become healthy in time; see run/llm.log")
 
@@ -618,6 +628,29 @@ def cmd_kernel(a) -> None:
 
 
 # ---- doctor -----------------------------------------------------------------
+def gpu_info() -> tuple[bool, str]:
+    """GPU name and memory. Uses nvidia-smi if present; containers often lack it, so fall back
+    to asking PyTorch in the ml env."""
+    smi = shutil.which("nvidia-smi")
+    if smi:
+        out = subprocess.run([smi, "--query-gpu=name,memory.total,memory.used", "--format=csv,noheader"],
+                             capture_output=True, text=True).stdout.strip()
+        if out:
+            return True, out
+    if Path(py("ml")).exists():
+        code = ("import torch\n"
+                "if torch.cuda.is_available():\n"
+                "    f, t = torch.cuda.mem_get_info()\n"
+                "    print(f'{torch.cuda.get_device_name(0)}, {t/2**20:.0f} MiB total, {(t-f)/2**20:.0f} MiB used (via PyTorch)')\n"
+                "else:\n"
+                "    print('PyTorch sees no CUDA GPU (torch', torch.__version__, ')')")
+        r = subprocess.run([py("ml"), "-I", "-c", code], env=base_env(True), capture_output=True, text=True)
+        out = (r.stdout.strip() or r.stderr.strip()[-200:])
+        return "via PyTorch" in out, out
+    return False, "nvidia-smi not found and envs/ml missing"
+
+
+
 def cmd_doctor(a) -> None:
     ok = True
 
@@ -626,10 +659,7 @@ def cmd_doctor(a) -> None:
         ok &= bool(good)
         print(f"  [{'ok' if good else '!!'}] {label} {detail}")
 
-    smi = shutil.which("nvidia-smi")
-    gpu = subprocess.run([smi, "--query-gpu=name,memory.total,memory.used", "--format=csv,noheader"],
-                         capture_output=True, text=True).stdout.strip() if smi else ""
-    row("GPU", bool(gpu), gpu or "nvidia-smi not found")
+    row("GPU", *gpu_info())
     online = have_net() or have_net("1.1.1.1")
     print(f"  [..] network: {'ONLINE' if online else 'isolated'}")
     if a.require_offline:
