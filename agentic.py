@@ -24,6 +24,7 @@ import subprocess
 import sys
 import time
 import secrets
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -76,8 +77,8 @@ ML_PACKAGES = [
     "pytest", "ipykernel", "jupytext",
     "pydra>=0.23,<1", "torch", "tabicl>=2.0", "tabpfn==9.2.0",
 ]
-CLEF_PACKAGES = ["torch", "transformers>=5.10", "bitsandbytes", "accelerate", "safetensors",
-                 "huggingface_hub", "pillow"]
+CLEF_PACKAGES = ["torch", "torchvision", "transformers>=5.10", "bitsandbytes", "accelerate",
+                 "safetensors", "huggingface_hub", "pillow"]  # torchvision: Clef's image/video processor
 
 
 # ---- helpers ----------------------------------------------------------------
@@ -128,14 +129,21 @@ def have_net(host="huggingface.co", port=443, timeout=3.0) -> bool:
         return False
 
 
-def port() -> int:
-    """Port of the local coding-model server: LLM_PORT if set, else the one serve last chose."""
-    if os.environ.get("LLM_PORT"):
-        return int(os.environ["LLM_PORT"])
-    f = RUN / "llm.port"
+SERVICES = {  # name: (port env var, usual port)
+    "llm": ("LLM_PORT", DEFAULT_PORT),
+    "clef": ("CLEF_PORT", 8090),
+}
+
+
+def port(name: str = "llm") -> int:
+    """Port of a local server: its env var if set, else the one last chosen, else the usual one."""
+    var, default = SERVICES[name]
+    if os.environ.get(var):
+        return int(os.environ[var])
+    f = RUN / f"{name}.port"
     if f.exists():
         return int(f.read_text().strip())
-    return DEFAULT_PORT
+    return default
 
 
 def api() -> str:
@@ -143,7 +151,10 @@ def api() -> str:
 
 
 def port_busy(p: int) -> bool:
+    """True if another program is listening on the port. SO_REUSEADDR (which the servers also use)
+    makes recently closed connections that the system still remembers not count as busy."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             s.bind(("127.0.0.1", p))
             return False
@@ -151,19 +162,53 @@ def port_busy(p: int) -> bool:
             return True
 
 
-def choose_port() -> int:
-    """Use the usual port if free; otherwise (unless LLM_PORT was set) the next free one."""
-    p = port()
+def choose_port(name: str = "llm") -> int:
+    """Use the usual port if free; otherwise (unless its env var was set) the next free one."""
+    var, default = SERVICES[name]
+    p = port(name)
     if not port_busy(p):
         return p
-    if os.environ.get("LLM_PORT"):
-        sys.exit(f"port {p} (LLM_PORT) is already used by another program. Find it with "
-                 f"`ss -ltnp | grep :{p}`, or choose another LLM_PORT.")
-    for q in range(DEFAULT_PORT, DEFAULT_PORT + 50):
+    if os.environ.get(var):
+        sys.exit(f"port {p} ({var}) is already used by another program. Find it with "
+                 f"`ss -ltnp | grep :{p}`, or choose another {var}.")
+    for q in range(default, default + 50):
         if not port_busy(q):
             say(f"port {p} is used by another program; using port {q} instead")
             return q
-    sys.exit(f"no free port between {DEFAULT_PORT} and {DEFAULT_PORT + 49}; set LLM_PORT")
+    sys.exit(f"no free port between {default} and {default + 49}; set {var}")
+
+
+def start_background(name: str, cmd: list, env: dict, ready, timeout_s: int, what: str,
+                     fail_hint: str = "") -> None:
+    """Start a server process in the background, log to run/<name>.log, wait until ready()."""
+    RUN.mkdir(exist_ok=True)
+    key = api_key()
+    log = open(RUN / f"{name}.log", "ab")
+    log.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} starting: {' '.join(map(str, cmd))}\n"
+              .replace(key, "<api-key>").encode())
+    log.flush()
+    start = log.tell()
+    p = subprocess.Popen([str(c) for c in cmd], env=env, stdout=log, stderr=log,
+                         start_new_session=True)
+    (RUN / f"{name}.pid").write_text(str(p.pid))
+    say(f"starting {what} (pid {p.pid}, log run/{name}.log) ...")
+    t0 = time.time()
+    while time.time() - t0 < timeout_s:
+        if ready():
+            say(f"ready after {time.time() - t0:.0f} s")
+            return
+        if p.poll() is not None:
+            log.close()
+            with open(RUN / f"{name}.log", "rb") as fh:
+                fh.seek(start)
+                tail = fh.read().decode(errors="replace").strip().splitlines()[-30:]
+            print("\n".join([f"----- end of run/{name}.log -----", *tail, "-" * 31]))
+            sys.exit(f"{what} exited early (exit code {p.returncode}); the log above says why. "
+                     + fail_hint)
+        if int(time.time() - t0) % 60 == 59:
+            say(f"still loading ({time.time() - t0:.0f} s) ...")
+        time.sleep(1)
+    sys.exit(f"{what} did not become ready within {timeout_s} s; see run/{name}.log")
 
 
 def api_key() -> str:
@@ -447,7 +492,7 @@ def cmd_serve(a) -> None:
         sys.exit(f"coder weights missing for backend {LLM_BACKEND}; run fetch")
     key = api_key()
     env = base_env(True)
-    PORT = choose_port()
+    PORT = choose_port("llm")
     RUN.mkdir(exist_ok=True)
     (RUN / "llm.port").write_text(f"{PORT}\n")  # agent/doctor/healthy read it via port()
     if LLM_BACKEND == "vllm":
@@ -471,39 +516,22 @@ def cmd_serve(a) -> None:
             env["LD_LIBRARY_PATH"] = libs + ":" + env.get("LD_LIBRARY_PATH", "")
     if a.foreground:
         os.execvpe(str(cmd[0]), [str(c) for c in cmd], env)
-    RUN.mkdir(exist_ok=True)
-    log = open(RUN / "llm.log", "ab")
-    log.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} starting: {' '.join(map(str, cmd))}\n"
-              .replace(key, "<api-key>").encode())
-    log.flush()
-    start = log.tell()
-    p = subprocess.Popen([str(c) for c in cmd], env=env, stdout=log, stderr=log,
-                         start_new_session=True)
-    (RUN / "llm.pid").write_text(str(p.pid))
-    say(f"starting {Path(g).name} via {LLM_BACKEND} (pid {p.pid}, log run/llm.log) ...")
-    for _ in range(600 if LLM_BACKEND == "vllm" else 300):
-        if healthy():
-            say(f"ready: {api()} (model alias 'local-coder')")
-            return
-        if p.poll() is not None:
-            log.close()
-            with open(RUN / "llm.log", "rb") as fh:
-                fh.seek(start)
-                tail = fh.read().decode(errors="replace").strip().splitlines()[-30:]
-            print("\n".join(["----- end of run/llm.log -----", *tail, "-------------------------------"]))
-            sys.exit(f"server exited early (exit code {p.returncode}); the log above says why. If it "
-                     "mentions memory (out of memory / cudaMalloc failed), try --ctx 16384 or "
+    start_background("llm", cmd, env, healthy, 600 if LLM_BACKEND == "vllm" else 300,
+                     f"{Path(g).name} via {LLM_BACKEND}",
+                     "If it mentions memory (out of memory / cudaMalloc failed), try --ctx 16384 or "
                      "LLM_PROFILE=coder30b-lite.")
-        time.sleep(1)
-    sys.exit("server did not become healthy in time; see run/llm.log")
+    say(f"coding model at {api()} (model alias 'local-coder')")
 
 
-def _is_our_server(pid: int) -> bool:
+SERVER_MARKERS = {"llm": ("llama_cpp.server", "vllm"), "clef": ("clef_server.py",)}
+
+
+def _is_our_server(pid: int, name: str = "llm") -> bool:
     try:
         cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode()
     except OSError:
         return False
-    return "llama_cpp.server" in cmdline or "vllm" in cmdline
+    return any(m in cmdline for m in SERVER_MARKERS[name])
 
 
 def _alive(pid: int) -> bool:
@@ -515,16 +543,16 @@ def _alive(pid: int) -> bool:
     return stat.rsplit(")", 1)[1].split()[0] != "Z"
 
 
-def cmd_stop(_a=None) -> None:
-    """Stop the coder and wait until the process (and its GPU memory) is really gone."""
-    pidf = RUN / "llm.pid"
+def stop_server(name: str, label: str) -> None:
+    """Stop a background server and wait until the process (and its GPU memory) is really gone."""
+    pidf = RUN / f"{name}.pid"
     if not pidf.exists():
-        say("no server running (no pidfile)")
+        say(f"{label}: not running")
         return
     pid = int(pidf.read_text())
-    if not _is_our_server(pid):  # stale pidfile, possibly reused by another program
+    if not _is_our_server(pid, name):  # stale pidfile, possibly reused by another program
         pidf.unlink(missing_ok=True)
-        say("server was not running")
+        say(f"{label}: not running")
         return
     os.killpg(pid, signal.SIGTERM)
     for _ in range(60):
@@ -532,14 +560,18 @@ def cmd_stop(_a=None) -> None:
             break
         time.sleep(1)
     else:
-        say("server ignored SIGTERM for 60 s; killing it")
+        say(f"{label} ignored SIGTERM for 60 s; killing it")
         try:
             os.killpg(pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
         time.sleep(3)
     pidf.unlink(missing_ok=True)
-    say("LLM server stopped (GPU memory freed)")
+    say(f"{label} stopped (GPU memory freed)")
+
+
+def cmd_stop(_a=None) -> None:
+    stop_server("llm", "coding model server")
 
 
 def write_aider_config() -> Path:
@@ -614,14 +646,75 @@ def cmd_run(a) -> None:
     sys.exit(rc)
 
 
-def cmd_decide(a) -> None:
-    if a.stop_llm:
-        cmd_stop()
+def clef_dir() -> Path:
     d = MODELS / f"clef-{CLEF_VARIANT}"
     if not d.exists():
         sys.exit(f"{d} missing; run fetch (CLEF_VARIANT={CLEF_VARIANT})")
-    rc = subprocess.run([py("clef"), str(TOOLS / "clef_decide.py"), a.request, "--model-dir",
-                         str(d)], env=base_env(True)).returncode
+    return d
+
+
+def clef_request(path: str, body: bytes | None = None, timeout: float = 2):
+    req = urllib.request.Request(f"http://127.0.0.1:{port('clef')}{path}", data=body,
+                                 headers={"Authorization": f"Bearer {api_key()}",
+                                          "Content-Type": "application/json"})
+    with _OPENER.open(req, timeout=timeout) as r:
+        return json.load(r)
+
+
+def clef_healthy() -> bool:
+    try:
+        return clef_request("/health").get("status") == "ok"
+    except Exception:
+        return False
+
+
+def cmd_clef_serve(a) -> None:
+    """Load Clef once and keep it answering on 127.0.0.1 (decide then skips the slow load)."""
+    if clef_healthy():
+        say(f"Clef already running on port {port('clef')}")
+        return
+    if a.stop_llm:
+        cmd_stop()
+    d = clef_dir()
+    p = choose_port("clef")
+    RUN.mkdir(exist_ok=True)
+    (RUN / "clef.port").write_text(f"{p}\n")
+    api_key()  # make sure the key file exists; the server reads it from the file
+    cmd = [py("clef"), TOOLS / "clef_server.py", "--model-dir", d, "--port", p,
+           "--api-key-file", RUN / "api_key"]
+    start_background("clef", cmd, base_env(True), clef_healthy, 3600, f"Clef-{CLEF_VARIANT} server",
+                     "If it mentions memory, stop the coding model first (--stop-llm).")
+    say(f"Clef is loaded; `./setup.sh decide <request.json>` now answers without loading. "
+        "Stop it with `./setup.sh clef-stop`.")
+
+
+def cmd_clef_stop(_a=None) -> None:
+    stop_server("clef", "Clef server")
+
+
+def cmd_decide(a) -> None:
+    for r in a.requests:
+        if r != "-" and not Path(r).is_file():
+            sys.exit(f"{r}: no such file")
+    if clef_healthy():  # Clef already loaded: just ask it
+        rc = 0
+        for r in a.requests:
+            body = sys.stdin.buffer.read() if r == "-" else Path(r).read_bytes()
+            try:
+                out = clef_request("/v1/systemone", body, timeout=600)
+            except urllib.error.HTTPError as e:
+                print(f"{r}: {json.loads(e.read() or b'{}').get('error', e)}", file=sys.stderr)
+                rc = 1
+                continue
+            if len(a.requests) > 1:
+                print(f"== {r}")
+            print(json.dumps(out, indent=2))
+        sys.exit(rc)
+    if a.stop_llm:
+        cmd_stop()
+    say("loading Clef for this command (tip: `./setup.sh clef-serve` keeps it loaded between questions)")
+    rc = subprocess.run([py("clef"), str(TOOLS / "clef_decide.py"), *a.requests, "--model-dir",
+                         str(clef_dir())], env=base_env(True)).returncode
     if a.restore:
         cmd_serve(argparse.Namespace(ctx=None, gpu_layers=-1, foreground=False))
     sys.exit(rc)
@@ -794,10 +887,14 @@ def main() -> None:
     r.add_argument("cmd", nargs=argparse.REMAINDER)
     r.set_defaults(fn=cmd_run)
     d = sp.add_parser("decide", help="ask Clef (4-bit) typed decision questions")
-    d.add_argument("request", help="JSON file, see tools/example_decision.json")
+    d.add_argument("requests", nargs="+", help="JSON file(s), see tools/example_decision.json")
     d.add_argument("--stop-llm", action="store_true")
     d.add_argument("--restore", action="store_true", help="restart the coder LLM afterwards")
     d.set_defaults(fn=cmd_decide)
+    cs = sp.add_parser("clef-serve", help="load Clef once and keep it ready for decide")
+    cs.add_argument("--stop-llm", action="store_true", help="free GPU memory first")
+    cs.set_defaults(fn=cmd_clef_serve)
+    sp.add_parser("clef-stop", help="stop the Clef server, free GPU memory").set_defaults(fn=cmd_clef_stop)
     k = sp.add_parser("kernel", help="register envs/ml as an offline Jupyter kernel")
     k.add_argument("--upstream", action="store_true", help="register envs/ml-upstream instead")
     k.set_defaults(fn=cmd_kernel)

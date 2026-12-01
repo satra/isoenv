@@ -175,11 +175,27 @@ Describe your situation and the options in a small JSON file (see `tools/example
 ./setup.sh decide --stop-llm --restore tools/example_decision.json
 ```
 
+Loading Clef takes a minute or more, and the command above loads it every time (you can give it
+several files at once; they share one load). To ask many questions, load it once and keep it running:
+
+```bash
+./setup.sh clef-serve --stop-llm          # load once (frees the coding model's GPU memory first)
+./setup.sh decide question1.json          # answers immediately, no loading
+./setup.sh decide question2.json question3.json
+./setup.sh clef-stop                      # free the GPU again; `./setup.sh serve` restarts the coding model
+```
+
+The Clef server listens only on this machine (port 8090, or the next free one; `CLEF_PORT` to choose)
+and needs the same password as the coding model. Clef-flash and the default coding model don't fit on
+the GPU together; with `LLM_PROFILE=coder30b-lite` they might (not yet measured).
+
 Clef returns a probability for each option. Treat it as a second opinion to test with
 cross-validation, not as a statistical result. The default is the smaller **Clef-flash**
 (`CLEF_VARIANT=flash`, 19 GB download, about 6 GB of GPU memory, an estimate); `CLEF_VARIANT=full` downloads the larger Clef
 (54 GB download, about 16 GB of GPU memory, an estimate). Both are shrunk to 4-bit precision when loaded so they fit
 the GPU. (The "clef-4bit" files on Hugging Face are for Apple computers only, so they are not used.)
+Questions with images or videos need the `torchvision` package (installed by `fetch`; if an older
+setup lacks it, text questions still work and `./setup.sh fetch --only envs` while online adds it).
 
 ## 9. Changes made to pydra-ml
 
@@ -304,6 +320,7 @@ Set these as environment variables, e.g. `LLM_PROFILE=coder30b-lite ./setup.sh f
 | `LLAMA_CPP_CUDA_TAG` | `cu124` | CUDA version of the prebuilt coding-model server |
 | `TORCH_BACKEND` | chosen automatically | force a PyTorch build, e.g. `cu128` (needed only when `fetch` runs on a machine without the target GPU) |
 | `LLM_PORT` | `8080` | local port of the coding model (only reachable from this machine, password-protected). If 8080 is taken by another program, the next free port is used automatically |
+| `CLEF_PORT` | `8090` | local port of the Clef server (`clef-serve`); the next free port is used if it is taken |
 
 **llama.cpp or vLLM?** Both can serve the coding model. llama.cpp (the default) starts in under a
 minute and uses a predictable amount of GPU memory, which suits stopping and restarting it for each
