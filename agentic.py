@@ -607,12 +607,20 @@ def pick_project(explicit: str | None) -> Path:
         else:
             sys.exit("several projects in workspace/: choose one with --dir workspace/<name>\n  "
                      + "\n  ".join(p.name for p in repos))
+    if d == ROOT or d in ROOT.parents:
+        sys.exit(f"{d} is (or contains) the isoenv folder itself; point --dir at a project, "
+                 "e.g. workspace/<name>")
     d.mkdir(parents=True, exist_ok=True)
     top = subprocess.run(["git", "-C", str(d), "rev-parse", "--show-toplevel"],
                          capture_output=True, text=True)
     if top.returncode == 0:
-        return Path(top.stdout.strip())  # already inside a repository: use its top folder
-    say(f"{d} is not a git repository; creating one so every agent edit is recorded")
+        t = Path(top.stdout.strip()).resolve()
+        # Use the enclosing repository, unless it is the isoenv folder's own repository (or one
+        # containing it): a project in workspace/ must never be edited as part of isoenv.
+        in_work = d == WORK or WORK in d.parents
+        if not (t == ROOT or t in ROOT.parents) and (not in_work or t == WORK or WORK in t.parents):
+            return t
+    say(f"{d} is not a git repository of its own; creating one so every agent edit is recorded")
     subprocess.run(["git", "init", "-q"], cwd=d, check=True)
     return d
 
