@@ -303,7 +303,7 @@ Set these as environment variables, e.g. `LLM_PROFILE=coder30b-lite ./setup.sh f
 | `MEDPFN_REF` | `v0.1.0` | MedPFN version |
 | `LLAMA_CPP_CUDA_TAG` | `cu124` | CUDA version of the prebuilt coding-model server |
 | `TORCH_BACKEND` | chosen automatically | force a PyTorch build, e.g. `cu128` (needed only when `fetch` runs on a machine without the target GPU) |
-| `LLM_PORT` | `8080` | local port of the coding model (only reachable from this machine, password-protected) |
+| `LLM_PORT` | `8080` | local port of the coding model (only reachable from this machine, password-protected). If 8080 is taken by another program, the next free port is used automatically |
 
 **llama.cpp or vLLM?** Both can serve the coding model. llama.cpp (the default) starts in under a
 minute and uses a predictable amount of GPU memory, which suits stopping and restarting it for each

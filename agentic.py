@@ -30,8 +30,7 @@ from pathlib import Path
 ROOT = Path(os.environ.get("AGENTIC_HOME", Path(__file__).resolve().parent)).resolve()
 ENVS, MODELS, VENDOR, CACHE = ROOT / "envs", ROOT / "models", ROOT / "vendor", ROOT / "cache"
 WORK, RUN, LOCKS, TOOLS = ROOT / "workspace", ROOT / "run", ROOT / "locks", ROOT / "tools"
-PORT = int(os.environ.get("LLM_PORT", "8080"))
-API = f"http://127.0.0.1:{PORT}/v1"
+DEFAULT_PORT = 8080  # LLM_PORT overrides; if 8080 is taken, serve picks a free port and remembers it
 
 # ---- knobs (override with env vars) ---------------------------------------
 PYDRA_ML_REPO = os.environ.get("PYDRA_ML_REPO", "https://github.com/maedbhk/pydra-ml")
@@ -129,6 +128,44 @@ def have_net(host="huggingface.co", port=443, timeout=3.0) -> bool:
         return False
 
 
+def port() -> int:
+    """Port of the local coding-model server: LLM_PORT if set, else the one serve last chose."""
+    if os.environ.get("LLM_PORT"):
+        return int(os.environ["LLM_PORT"])
+    f = RUN / "llm.port"
+    if f.exists():
+        return int(f.read_text().strip())
+    return DEFAULT_PORT
+
+
+def api() -> str:
+    return f"http://127.0.0.1:{port()}/v1"
+
+
+def port_busy(p: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind(("127.0.0.1", p))
+            return False
+        except OSError:
+            return True
+
+
+def choose_port() -> int:
+    """Use the usual port if free; otherwise (unless LLM_PORT was set) the next free one."""
+    p = port()
+    if not port_busy(p):
+        return p
+    if os.environ.get("LLM_PORT"):
+        sys.exit(f"port {p} (LLM_PORT) is already used by another program. Find it with "
+                 f"`ss -ltnp | grep :{p}`, or choose another LLM_PORT.")
+    for q in range(DEFAULT_PORT, DEFAULT_PORT + 50):
+        if not port_busy(q):
+            say(f"port {p} is used by another program; using port {q} instead")
+            return q
+    sys.exit(f"no free port between {DEFAULT_PORT} and {DEFAULT_PORT + 49}; set LLM_PORT")
+
+
 def api_key() -> str:
     """Random key for the local server (so other local users/processes can't use it)."""
     f = RUN / "api_key"
@@ -144,7 +181,7 @@ _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # never 
 
 def healthy() -> bool:
     try:
-        req = urllib.request.Request(f"{API}/models", headers={"Authorization": f"Bearer {api_key()}"})
+        req = urllib.request.Request(f"{api()}/models", headers={"Authorization": f"Bearer {api_key()}"})
         with _OPENER.open(req, timeout=2) as r:
             return r.status == 200
     except Exception:
@@ -404,12 +441,15 @@ def cuda_lib_path() -> str:
 
 def cmd_serve(a) -> None:
     if healthy():
-        say(f"server already up at {API}")
+        say(f"server already up at {api()}")
         return
     if not coder_ready():
         sys.exit(f"coder weights missing for backend {LLM_BACKEND}; run fetch")
     key = api_key()
     env = base_env(True)
+    PORT = choose_port()
+    RUN.mkdir(exist_ok=True)
+    (RUN / "llm.port").write_text(f"{PORT}\n")  # agent/doctor/healthy read it via port()
     if LLM_BACKEND == "vllm":
         g = vllm_dir()
         cmd = [ENVS / "vllm" / "bin" / "vllm", "serve", g, "--served-model-name", "local-coder",
@@ -443,7 +483,7 @@ def cmd_serve(a) -> None:
     say(f"starting {Path(g).name} via {LLM_BACKEND} (pid {p.pid}, log run/llm.log) ...")
     for _ in range(600 if LLM_BACKEND == "vllm" else 300):
         if healthy():
-            say(f"ready: {API} (model alias 'local-coder')")
+            say(f"ready: {api()} (model alias 'local-coder')")
             return
         if p.poll() is not None:
             log.close()
@@ -550,7 +590,7 @@ def cmd_agent(a) -> None:
     conf = write_aider_config()
     cmd_serve(argparse.Namespace(ctx=None, gpu_layers=-1, foreground=False))
     env = base_env(True)
-    env.update(OPENAI_API_BASE=API, OPENAI_API_KEY=api_key(),
+    env.update(OPENAI_API_BASE=api(), OPENAI_API_KEY=api_key(),
                PATH=f"{ROOT}:{ENVS/'ml'/'bin'}:{os.environ['PATH']}")
     say(f"aider in {cwd}; inside aider, run code with `/run run-ml pytest -q`")
     os.chdir(cwd)
@@ -697,7 +737,7 @@ def cmd_doctor(a) -> None:
         was_up = healthy()
         if not was_up:
             cmd_serve(argparse.Namespace(ctx=None, gpu_layers=-1, foreground=False))
-        req = urllib.request.Request(f"{API}/chat/completions", json.dumps({
+        req = urllib.request.Request(f"{api()}/chat/completions", json.dumps({
             "model": "local-coder", "max_tokens": 16,
             "messages": [{"role": "user", "content": "Reply with the single word OK."}]}).encode(),
             {"Content-Type": "application/json", "Authorization": f"Bearer {api_key()}"})
