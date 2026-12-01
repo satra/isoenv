@@ -1,0 +1,21 @@
+{
+  "state": {
+    "task": "binary clinical outcome prediction, tabular",
+    "n_rows": 1840, "n_features": 62, "minority_fraction": 0.047,
+    "n_minority": 86, "missing_fraction": 0.12, "n_categorical": 14,
+    "metric_of_interest": "average precision"
+  },
+  "questions": {
+    "strategy": {
+      "type": "choice",
+      "instructions": "Which imbalance strategy should be tried first?",
+      "criteria": {
+        "class_weight": "Cost-sensitive loss / class weights, no resampling",
+        "smote": "SMOTE-style interpolation oversampling inside CV folds",
+        "medpfn": "Foundation-model synthetic minority rows (MedPFN) inside CV folds",
+        "threshold": "No resampling; tune decision threshold on out-of-fold probabilities"
+      }
+    },
+    "tabular_fm": {"type": "noul", "instructions": "Is a tabular foundation model (TabICL/TabPFN) appropriate for this size?"}
+  }
+}

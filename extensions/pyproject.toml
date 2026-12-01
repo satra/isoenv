@@ -1,0 +1,14 @@
+[project]
+name = "pydra-ext"
+version = "0.1.0"
+description = "Local extensions for pydra-ml: MedPFN oversampling, TabICLv2/TabPFN models, skrub preprocessing"
+requires-python = ">=3.10"
+dependencies = ["numpy", "pandas", "scikit-learn", "imbalanced-learn", "skrub"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["pydra_ext*"]
