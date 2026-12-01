@@ -1,0 +1,524 @@
+diff --git a/pydra_ml/classifier.py b/pydra_ml/classifier.py
+index 2c92c7e..cc6d6fc 100644
+--- a/pydra_ml/classifier.py
++++ b/pydra_ml/classifier.py
+@@ -67,7 +67,17 @@ create_model_pdt = task(
+ )
+ 
+ 
++# Spec keys added after the original pydra-ml; older specs may omit them.
++SPEC_DEFAULTS = {
++    "split_method": "group_shuffle_split",
++    "feature_selection": False,
++    "feature_selection_strategy": "intersection",
++    "oversampling_method": None,
++}
++
++
+ def gen_workflow(inputs, cache_dir=None, cache_locations=None):
++    inputs = {**SPEC_DEFAULTS, **inputs}
+     wf = pydra.Workflow(
+         name="ml_wf",
+         input_spec=list(inputs.keys()),
+@@ -179,7 +189,8 @@ def gen_workflow(inputs, cache_dir=None, cache_locations=None):
+             selected_features=wf.feature_selection.lzout.selected_features,
+             numeric_indices=wf.readcsv.lzout.numeric_indices,
+             categorical_indices=wf.readcsv.lzout.categorical_indices,
+-            strategy=wf.lzin.feature_selection_strategy
++            strategy=wf.lzin.feature_selection_strategy,
++            feature_selection=wf.lzin.feature_selection,
+         )
+     )
+ 
+@@ -194,6 +205,7 @@ def gen_workflow(inputs, cache_dir=None, cache_locations=None):
+             ),
+             ("shaps", wf.shap.lzout.shaps),
+             ("feature_names", wf.create_model.lzout.final_features),
++            ("input_feature_names", wf.readcsv.lzout.feature_names),
+             ("model", wf.create_model.lzout.model),
+         ]
+     )
+diff --git a/pydra_ml/report.py b/pydra_ml/report.py
+index 2d74c8d..0b22f36 100644
+--- a/pydra_ml/report.py
++++ b/pydra_ml/report.py
+@@ -24,7 +24,7 @@ def performance_table(df, output_dir, round_decimals=2):
+     output_dir = output_dir + f"performance_table-{timestamp}/"
+     os.mkdir(output_dir)
+ 
+-    classifier_names = df.Classifier.unique()
++    classifier_names = list(df.Classifier.unique())  # plain list: pandas>=3 returns a StringArray
+     classifier_names.sort()
+ 
+     for idx, metric in enumerate(df.metric.unique()):
+@@ -167,7 +167,8 @@ def gen_report_shap_class(results, output_dir="./", plot_top_n_shap=16):
+     shap_dir = output_dir + f"shap-{timestamp}/"
+     os.mkdir(shap_dir)
+ 
+-    feature_names = results[0][1].output.feature_names
++    # SHAP explains the whole pipeline, i.e. the original input columns
++    feature_names = list(results[0][1].output.input_feature_names)
+     # save all TP, TN, FP, FN indexes
+     indexes_all = {}
+ 
+@@ -268,7 +269,8 @@ def gen_report_shap_regres(results, output_dir="./", plot_top_n_shap=16):
+     shap_dir = output_dir + f"shap-{timestamp}/"
+     os.mkdir(shap_dir)
+ 
+-    feature_names = results[0][1].output.feature_names
++    # SHAP explains the whole pipeline, i.e. the original input columns
++    feature_names = list(results[0][1].output.input_feature_names)
+     # save all TP, TN, FP, FN indexes
+     indexes_all = {}
+ 
+diff --git a/pydra_ml/tasks.py b/pydra_ml/tasks.py
+index 7aca287..53e1a4c 100644
+--- a/pydra_ml/tasks.py
++++ b/pydra_ml/tasks.py
+@@ -38,12 +38,11 @@ def read_file(filename, x_indices=None, target_vars=None, group=None):
+         groups = data[group].values
+     feature_names = list(X.columns)
+ 
+-    # Identify numeric and categorical column INDICES
+-    X_feats = [col for col in data.columns if col not in list(target_vars)]
+-    X = data[X_feats]
++    # Identify numeric and categorical column INDICES (only within the selected x_indices)
++    X = X.copy()
+ 
+     # This list contains the names of columns that pandas considers 'object' (likely strings)
+-    potential_categorical_names = X.select_dtypes(include='object').columns.tolist()
++    potential_categorical_names = X.select_dtypes(include=['object', 'string']).columns.tolist()
+     # Explicitly convert these columns to string type.
+     # This handles cases where 'object' columns might contain mixed types (e.g., numbers stored as strings or floats)
+     for col_name in potential_categorical_names:
+@@ -52,7 +51,7 @@ def read_file(filename, x_indices=None, target_vars=None, group=None):
+     # Create a mapping from column name to its original integer index
+     column_to_index = {col: i for i, col in enumerate(X.columns)}
+     numeric_indices = [column_to_index[col] for col in X.select_dtypes(include='number').columns]
+-    categorical_indices = [column_to_index[col] for col in X.select_dtypes(include='object').columns]
++    categorical_indices = [column_to_index[col] for col in X.select_dtypes(include=['object', 'string']).columns]
+ 
+     return X.values, Y.values, groups, feature_names, numeric_indices, categorical_indices
+ 
+@@ -125,6 +124,33 @@ def fit(estimator, X, y, train_index, permute):
+     return fitted_model, X_train
+ 
+ 
++def is_multistep(clf_info):
++    """clf_info given as a list of steps, e.g. [[imputer], [scaler], [model]]."""
++    return bool(clf_info) and isinstance(clf_info[0], (list, tuple))
++
++
++def user_pipeline(clf_info, feature_selection=False, oversampling_method=None):
++    """Pipeline exactly as listed in a multi-step clf_info (no built-in preprocessing).
++
++    imblearn's Pipeline is used so sampler steps (e.g. imblearn SMOTE) can be listed and are
++    applied only while fitting. Built-in options don't apply to a user pipeline: list the
++    equivalent steps instead (a sampler step; a sklearn.feature_selection step)."""
++    from imblearn.pipeline import Pipeline as ImbPipeline
++
++    if feature_selection:
++        raise ValueError("feature_selection applies to the built-in pipeline only; with a multi-step "
++                         "clf_info add a feature-selection step to the list instead")
++    if oversampling_method not in (None, "none"):
++        raise ValueError("oversampling_method applies to the built-in pipeline only; with a multi-step "
++                         'clf_info add a sampler step, e.g. ["imblearn.over_sampling", "SMOTE", '
++                         '{"random_state": 42}]')
++    steps = []
++    for i, step in enumerate(clf_info):
++        est, _ = get_model_from_config(step)
++        steps.append((f"{i}_{step[1]}", est))
++    return ImbPipeline(steps)
++
++
+ def get_model_from_config(model_config):
+     import importlib # Used for importing modules dynamically
+     from sklearn.base import ClassifierMixin, RegressorMixin
+@@ -141,11 +167,9 @@ def get_model_from_config(model_config):
+     Returns:
+         tuple: (An instantiated scikit-learn model object, str: step_name)
+     """
+-    try:
+-        module_name, class_name, params = model_config
+-    except:
+-        module_name, class_name = model_config
+-        params = {}
++    module_name, class_name = model_config[0], model_config[1]
++    params = model_config[2] if len(model_config) > 2 else {}
++    param_grid = model_config[3] if len(model_config) > 3 else None
+     step_name = "model" # Default generic name
+ 
+     try:
+@@ -155,6 +179,10 @@ def get_model_from_config(model_config):
+         model_class = getattr(module, class_name)
+         # Instantiate the class with provided parameters
+         model_instance = model_class(**params)
++        if param_grid:
++            from sklearn.model_selection import GridSearchCV
++
++            model_instance = GridSearchCV(model_instance, param_grid=param_grid)
+ 
+         # Determine if it's a classifier or regressor for the step name
+         if isinstance(model_instance, ClassifierMixin):
+@@ -294,7 +322,7 @@ def custom_pipeline_CV(numeric_indices, categorical_indices, clf_info, feature_s
+             ]
+     
+     # Conditionally add the oversampling step
+-    if oversampling_method is not None:
++    if oversampling is not None:
+         pipeline_steps.append(('oversampling', oversampling))
+ 
+     # Add the scaler step (always present)
+@@ -351,12 +379,14 @@ def custom_pipeline_final_model(numeric_indices, categorical_indices, final_feat
+     model_instance, _ = get_model_from_config(model_config=clf_info) 
+ 
+     # Construct the final pipeline
+-    final_model_pipeline = Pipeline(steps=[
++    steps = [
+         ('preprocessor', imputation), # Applies imputation
+         ('scaler', standarization),
+-        ('final_feature_selection', SelectColumnsByIndices(indices=final_feature_indices)), # Selects only the optimal features by index
+-        ('model', model_instance) # Your chosen final model (classifier or regressor)
+-    ])
++    ]
++    if final_feature_indices is not None:
++        steps.append(('final_feature_selection', SelectColumnsByIndices(indices=final_feature_indices)))
++    steps.append(('model', model_instance))
++    final_model_pipeline = Pipeline(steps=steps)
+ 
+     return final_model_pipeline
+ 
+@@ -413,30 +443,9 @@ def train_test_kernel(
+     from sklearn.pipeline import Pipeline
+     from copy import deepcopy
+ 
+-    def to_instance(clf_info):
+-        mod = __import__(clf_info[0], fromlist=[clf_info[1]])
+-        params = {}
+-        if len(clf_info) > 2:
+-            params = clf_info[2]
+-        clf = getattr(mod, clf_info[1])(**params)
+-        if len(clf_info) == 4:
+-            from sklearn.model_selection import GridSearchCV
+-
+-            clf = GridSearchCV(clf, param_grid=clf_info[3])
+-        return clf
+-
+-    if isinstance(clf_info[0], list) and not feature_selection:
+-        # Process as a pipeline constructor
+-        steps = []
+-        for val in clf_info:
+-            step = to_instance(val)
+-            steps.append((val[1], step))
+-        pipe = Pipeline(steps)
+-    elif isinstance(clf_info[0], list) and feature_selection:
+-        raise Exception("You wanted to do feature selection, but it hasn't been implemented yet for the pipeline you're specifying. \n If you want to do feature selection, then just list the model and a custom preprocessing pipeline will be implemented (simple imputation and standarization) with feature selection")
+-    elif isinstance(clf_info[0], list) and (oversampling_method is not None):
+-        raise Exception("You wanted to do oversampling of minority class, but it hasn't been implemented yet for the pipeline you're specifying. \n If you want to do oversampling, then just list the model and a custom preprocessing pipeline will be implemented (simple imputation, oversampling, and standarization) with feature selection")
+-    else:
++    if is_multistep(clf_info):
++        pipe = user_pipeline(clf_info, feature_selection, oversampling_method)
++    else:  # built in: imputation/one-hot, optional oversampling, scaling, optional selection
+         pipe = custom_pipeline_CV(numeric_indices, categorical_indices, clf_info, feature_selection, oversampling_method)
+ 
+     # get train / test indices
+@@ -464,20 +473,22 @@ def train_test_kernel(
+     # get feature names of transformed columns (after preprocessing)
+     # This method is available on ColumnTransformer after fitting
+     # It attempts to derive the feature names after transformations
+-    preprocessor = fitted_model.named_steps['preprocessor']
+-    try:
+-        processed_features = preprocessor.get_feature_names_out(input_features=full_features)
+-    except AttributeError:
+-        print("This version of ColumnTransformer or its transformers may not support get_feature_names_out().")
+-        print("You might need to manually track feature names or update scikit-learn.")
+-    
++    if 'preprocessor' in fitted_model.named_steps:
++        processed_features = list(fitted_model.named_steps['preprocessor'].get_feature_names_out(
++            input_features=full_features))
++    else:  # user pipeline: report the input columns
++        processed_features = list(full_features)
++
+     selected_feature_indices = None
+     if feature_selection:
+         # get selected features
+         feature_selector = fitted_model.named_steps['feature_selector']
+         selected_feature_indices = feature_selector.get_support(indices=True)
+ 
+-    selected_features = [processed_features[i] for i in selected_feature_indices]
++    if selected_feature_indices is None:
++        selected_features = list(processed_features)
++    else:
++        selected_features = [processed_features[i] for i in selected_feature_indices]
+ 
+     return (y[test_index], predicted, predicted_proba), (fitted_model, train_index, test_index), processed_features, selected_features, selected_feature_indices
+ 
+@@ -501,6 +512,8 @@ def oversample_data(sampling_method='smote', random_state=42):
+     from imblearn.combine import SMOTETomek, SMOTEENN
+ 
+     sampler = None
++    if sampling_method is None or sampling_method == 'none':
++        return None
+     if sampling_method == 'smote':
+         try:
+             sampler = SMOTE(random_state=random_state, sampling_strategy="auto")
+@@ -521,9 +534,6 @@ def oversample_data(sampling_method='smote', random_state=42):
+         except Exception as e:
+             print(f"SMOTEENN failed: {e}. Falling back to RandomOverSampler.")
+             sampler = RandomOverSampler(random_state=random_state, sampling_strategy="auto")
+-        except Exception as e:
+-            print(f"SMOTE + NearMiss failed: {e}. Falling back to RandomOverSampler.")
+-            sampler = RandomOverSampler(random_state=random_state, sampling_strategy="auto")
+     else:
+         raise ValueError(f"Unknown sampling_method: {sampling_method}. "
+                          "Choose from 'smote', 'random_over', 'smote_tomek', 'smote_enn'.")
+@@ -531,26 +541,42 @@ def oversample_data(sampling_method='smote', random_state=42):
+     return sampler
+ 
+ 
+-def calc_metric(output, metrics, adjust_threshold=True):
++PROBABILITY_METRICS = {"roc_auc_score", "average_precision_score", "brier_score_loss", "log_loss"}
++
++
++def calc_metric(output, metrics, adjust_threshold=False):
+     """Calculate the scores for the predicted outputs
+ 
+-    :param output: true, predicted output
+-    :param metrics: list of metrics to evaluate
++    :param output: (true, predicted, predicted probabilities)
++    :param metrics: list of sklearn.metrics function names
++    :param adjust_threshold: if True, label metrics (f1/precision/recall) use a threshold
++        chosen to maximise F1 ON THE SAME TEST FOLD. That leaks test information and
++        inflates scores, so it is off by default; choose thresholds on training data instead.
+     :return: list of scores and pass the output
+     """
++    import sklearn.metrics as skm
+ 
++    y_true, y_pred, y_proba = output
+     score = []
+     for metric in metrics:
+-        metric_mod = __import__("sklearn.metrics", fromlist=[metric])
+-        metric_func = getattr(metric_mod, metric)
+-        if metric == "roc_auc_score" and output[2] is not None:
+-            # For roc_auc_score, we need to pass the probability of the positive class
+-            score.append(metric_func(output[0], output[2][:, 1]))
+-        elif metric !="roc_auc_score" and not adjust_threshold:
+-            score.append(metric_func(output[0], output[1]))  
+-            # For adjust_threshold, we need to pass the probability of the positive class
+-        elif metric!='roc_auc_score' and adjust_threshold: 
+-            score.append(find_optimal_threshold_and_adjust(output[0], output[2][:, 1], metric))
++        metric_func = getattr(skm, metric)
++        if metric in PROBABILITY_METRICS:
++            if y_proba is None:
++                raise ValueError(f"{metric} needs predict_proba, which this model does not provide")
++            if metric == "log_loss":
++                score.append(metric_func(y_true, y_proba))
++            elif y_proba.shape[1] == 2:
++                score.append(metric_func(y_true, y_proba[:, 1]))
++            elif metric == "roc_auc_score":
++                score.append(metric_func(y_true, y_proba, multi_class="ovr"))
++            else:
++                raise ValueError(f"{metric} is only supported for two classes here; "
++                                 "use roc_auc_score, log_loss or a label metric for multiclass")
++        elif adjust_threshold and metric in ("f1_score", "precision_score", "recall_score") \
++                and y_proba is not None and y_proba.shape[1] == 2:
++            score.append(find_optimal_threshold_and_adjust(y_true, y_proba[:, 1], metric))
++        else:
++            score.append(metric_func(y_true, y_pred))
+     return score, output
+ 
+ 
+@@ -779,7 +805,8 @@ def combine_features_across_splits(features, strategy='intersection'):
+ 
+ 
+ def create_model(X, y, clf_info, permute, full_features,
+-                 selected_features, numeric_indices, categorical_indices, strategy):
++                 selected_features, numeric_indices, categorical_indices, strategy,
++                 feature_selection=False):
+     """Train a model with all the data
+ 
+     :param X: Input features
+@@ -794,49 +821,37 @@ def create_model(X, y, clf_info, permute, full_features,
+     import numpy as np
+     from sklearn.pipeline import Pipeline
+ 
+-    def to_instance(clf_info):
+-        mod = __import__(clf_info[0], fromlist=[clf_info[1]])
+-        params = {}
+-        if len(clf_info) > 2:
+-            params = clf_info[2]
+-        clf = getattr(mod, clf_info[1])(**params)
+-        if len(clf_info) == 4:
+-            from sklearn.model_selection import GridSearchCV
+-
+-            clf = GridSearchCV(clf, param_grid=clf_info[3])
+-        return clf
+-
+-    # get final feature set if features are selected across splits
++    # Final feature set. Without feature selection the final model uses every preprocessed
++    # column (per-split column sets can differ, e.g. missing-value indicators).
+     final_features = None
+-    if isinstance(selected_features[0], (np.ndarray, list)):
+-        # get final feature names and indices
++    final_feature_indices = None
++    if feature_selection:
+         final_features = combine_features_across_splits(selected_features, strategy=strategy)
+-        final_feature_indices = get_final_feature_indices(X, numeric_indices, categorical_indices, full_features, final_features)
+-
+-    # we're not doing feature selection for the final model
+-    feature_selection = False
+-    if isinstance(clf_info[0], list) and not feature_selection:
+-        # Process as a pipeline constructor
+-        steps = []
+-        for val in clf_info:
+-            step = to_instance(val)
+-            steps.append((val[1], step))
+-        pipe = Pipeline(steps)
+-    elif isinstance(clf_info[0], list) and feature_selection:
+-        raise Exception("You wanted to do feature selection, but it hasn't been implemented yet for the pipeline you're specifying. \n If you want to do feature selection, then just list the model and a custom preprocessing pipeline will be implemented (simple imputation and standarization) with feature selection")
++        if not final_features:
++            # e.g. permuted labels: no feature is selected consistently across splits
++            final_features = combine_features_across_splits(selected_features, strategy="union")
++            print(f"WARNING: no feature passed the '{strategy}' rule across splits; using the union")
++        if not final_features:
++            raise ValueError("feature selection kept no features in any split")
++        final_feature_indices = get_final_feature_indices(
++            X, numeric_indices, categorical_indices, full_features, final_features)
++
++    if is_multistep(clf_info):
++        pipe = user_pipeline(clf_info)
+     else:
+         pipe = custom_pipeline_final_model(numeric_indices, categorical_indices, final_feature_indices, clf_info)
+ 
+-    if final_features is None:
+-        final_features = pipe['preprocessor'].get_feature_names_out(input_features=full_features)
+-
+     y = y.ravel()
+-    
++
+     # Fit the Final Model on the entire dataset
+     if permute:
+         pipe.fit(X, y[np.random.permutation(range(len(y)))])
+     else:
+         pipe.fit(X, y)
+ 
++    if final_features is None:
++        final_features = (list(pipe['preprocessor'].get_feature_names_out(input_features=full_features))
++                          if 'preprocessor' in pipe.named_steps else list(full_features))
++
+     predicted = pipe.predict(X)
+     return (y, predicted), pipe, final_features
+diff --git a/pydra_ml/tests/test_classifier.py b/pydra_ml/tests/test_classifier.py
+index 4e4b471..e21e825 100644
+--- a/pydra_ml/tests/test_classifier.py
++++ b/pydra_ml/tests/test_classifier.py
+@@ -86,5 +86,107 @@ def test_regressor(tmpdir):
+     assert isinstance(results[2][1].output.model.predict(np.ones((1, 10))), np.ndarray)
+ 
+ 
+-if __name__ == "__main__":
+-    test_classifier(tmpdir="/om2/user/maedbh/bin/.cache")
++
++def test_spec_options(tmpdir):
++    """x_indices subset, no oversampling, feature selection and imbalance-friendly metrics."""
++    csv_file = os.path.join(os.path.dirname(__file__), "data", "breast_cancer.csv")
++    inputs = {
++        "filename": csv_file,
++        "x_indices": ["mean radius", "mean texture", "worst area", "mean symmetry"],
++        "target_vars": ["target"],
++        "group_var": None,
++        "n_splits": 2,
++        "test_size": 0.25,
++        "clf_info": [["sklearn.linear_model", "LogisticRegression", {"max_iter": 2000}]],
++        "permute": [False, True],
++        "feature_selection": True,
++        "oversampling_method": "smote",
++        "gen_feature_importance": False,
++        "gen_permutation_importance": False,
++        "permutation_importance_n_repeats": 2,
++        "permutation_importance_scoring": "roc_auc",
++        "gen_shap": False,
++        "nsamples": 10,
++        "l1_reg": "aic",
++        "plot_top_n_shap": 4,
++        "metrics": ["roc_auc_score", "average_precision_score", "balanced_accuracy_score"],
++    }
++    wf = gen_workflow(inputs, cache_dir=tmpdir)
++    results = run_workflow(wf, "cf", {"n_procs": 1})
++    real = [r for r in results if not r[0]["ml_wf.permute"]][0][1].output
++    assert all(s is not None for split in real.score for s in split)
++    assert real.input_feature_names == inputs["x_indices"]
++    assert real.model.predict(np.ones((1, 4))).shape == (1,)
++
++
++def test_multistep_pipeline_with_sampler_step(tmpdir):
++    """A listed pipeline runs as given; a sampler step works; built-in options give a clear error."""
++    import pytest
++
++    from ..tasks import user_pipeline
++
++    csv_file = os.path.join(os.path.dirname(__file__), "data", "breast_cancer.csv")
++    steps = [["sklearn.impute", "SimpleImputer"],
++             ["imblearn.over_sampling", "RandomOverSampler", {"random_state": 0}],
++             ["sklearn.preprocessing", "StandardScaler"],
++             ["sklearn.linear_model", "LogisticRegression", {"max_iter": 2000}]]
++    inputs = _base_inputs(csv_file, list(range(10)), "target", [steps], ["roc_auc_score"])
++    results = run_workflow(gen_workflow(inputs, cache_dir=tmpdir), "cf", {"n_procs": 1})
++    out = results[0][1].output
++    assert all(s[0] > 0.9 for s in out.score)
++    assert len(out.feature_names) == 10
++    with pytest.raises(ValueError, match="sampler step"):
++        user_pipeline(steps, oversampling_method="smote")
++
++
++def _base_inputs(csv_file, x_indices, target, clf_info, metrics):
++    return {
++        "filename": csv_file, "x_indices": x_indices, "target_vars": [target],
++        "group_var": None, "n_splits": 2, "test_size": 0.25, "clf_info": clf_info,
++        "permute": [False], "gen_feature_importance": False,
++        "gen_permutation_importance": False, "permutation_importance_n_repeats": 2,
++        "permutation_importance_scoring": "accuracy", "gen_shap": False, "nsamples": 10,
++        "l1_reg": "aic", "plot_top_n_shap": 4, "metrics": metrics,
++    }
++
++
++def test_final_model_keeps_all_columns_and_grid_search(tmpdir):
++    """No feature selection -> final model uses every input column; 4th entry = param grid."""
++    import pandas as pd
++
++    df = pd.read_csv(os.path.join(os.path.dirname(__file__), "data", "breast_cancer.csv"))
++    df = df[["mean radius", "mean texture", "worst area", "target"]].copy()
++    df.loc[::7, "mean texture"] = np.nan  # creates a missing-value indicator column
++    df["site"] = np.where(np.arange(len(df)) % 3 == 0, "A", "B")
++    csv_file = str(tmpdir.join("data.csv"))
++    df.to_csv(csv_file, index=False)
++    inputs = _base_inputs(
++        csv_file, ["mean radius", "mean texture", "worst area", "site"], "target",
++        [["sklearn.linear_model", "LogisticRegression", {"max_iter": 2000}, {"C": [0.1, 1.0]}]],
++        ["roc_auc_score", "average_precision_score"])
++    inputs["split_method"] = "stratified_kfold"
++    inputs["test_size"] = None
++    results = run_workflow(gen_workflow(inputs, cache_dir=tmpdir), "cf", {"n_procs": 1})
++    out = results[0][1].output
++    pipe = out.model
++    assert "final_feature_selection" not in pipe.named_steps
++    n_processed = len(pipe["preprocessor"].get_feature_names_out())
++    assert len(out.feature_names) == n_processed >= 5  # 3 numeric + indicator + site
++    assert hasattr(pipe["model"], "best_params_")
++
++
++def test_multiclass_roc_auc(tmpdir):
++    import pandas as pd
++    from sklearn.datasets import load_iris
++
++    iris = load_iris(as_frame=True).frame
++    csv_file = str(tmpdir.join("iris.csv"))
++    iris.to_csv(csv_file, index=False)
++    inputs = _base_inputs(csv_file, list(iris.columns[:4]), "target",
++                          [["sklearn.linear_model", "LogisticRegression", {"max_iter": 2000}]],
++                          ["roc_auc_score", "balanced_accuracy_score"])
++    inputs["split_method"] = "stratified_kfold"
++    inputs["test_size"] = None
++    results = run_workflow(gen_workflow(inputs, cache_dir=tmpdir), "cf", {"n_procs": 1})
++    scores = results[0][1].output.score
++    assert all(0.5 < s <= 1 for split in scores for s in split)

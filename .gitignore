@@ -1,0 +1,20 @@
+# created by ./setup.sh fetch (large or machine-specific)
+envs/
+models/
+cache/
+vendor/
+run/
+bin/
+locks/
+*.tar
+*.tar.gz
+__pycache__/
+.pytest_cache/
+*.egg-info/
+# your private code never goes into this repository
+workspace/*
+!workspace/.gitkeep
+# pydra-ml run outputs (can contain your data)
+out-*/
+cache-wf/
+messages/
