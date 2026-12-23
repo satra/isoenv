@@ -2,16 +2,19 @@
 
 Clef does not generate text: it returns a probability for every option of every
 question in one forward pass. It is loaded in 4-bit NF4 (bitsandbytes) so it fits
-the GPU. Run via `./setup.sh decide ...` (uses envs/clef, fully offline).
+the GPU. Run via `./clef.sh decide ...` (uses envs/clef, fully offline).
 
   request.json = {"state": <str|json>, "questions": {id: {type, instructions, criteria}}}
 
-Loading takes a while; `./setup.sh clef-serve` keeps Clef loaded (see clef_server.py).
+Loading takes a while; `./clef.sh serve` keeps Clef loaded (see clef_server.py).
 """
 import argparse
 import json
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+from common import check_online  # noqa: E402
 
 
 def load_clef(model_dir, device="cuda"):
@@ -31,7 +34,7 @@ def load_clef(model_dir, device="cuda"):
     except ImportError:
         # Text-only questions use just the processor's tokenizer; the full processor is only
         # needed for images/videos. Load the tokenizer alone so text questions still work.
-        print("[clef] torchvision not installed: text questions only (re-run `./setup.sh fetch "
+        print("[clef] torchvision not installed: text questions only (re-run `./clef.sh install "
               "--only envs` while online to enable images/videos)", file=sys.stderr, flush=True)
         from transformers import AutoProcessor
         original = AutoProcessor.from_pretrained
@@ -53,7 +56,7 @@ class TextOnlyProcessor:
 
     def __call__(self, *args, **kwargs):
         raise ValueError("this request has images or videos, which need torchvision: run "
-                         "`./setup.sh fetch --only envs` while online")
+                         "`./clef.sh install --only envs` while online")
 
 
 def read_request(path):
@@ -70,6 +73,7 @@ def main():
     ap.add_argument("--model-dir", required=True)
     ap.add_argument("--device", default="cuda")
     a = ap.parse_args()
+    check_online("tools/clef_decide.py")
     reqs = [(p, read_request(p)) for p in a.requests]  # check all files before the slow load
     model, processor, systemone = load_clef(a.model_dir, a.device)
     for path, req in reqs:

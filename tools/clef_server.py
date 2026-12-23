@@ -1,4 +1,4 @@
-"""Keep Clef loaded and answer requests over HTTP on 127.0.0.1 (started by `./setup.sh clef-serve`).
+"""Keep Clef loaded and answer requests over HTTP on 127.0.0.1 (started by `./clef.sh serve`).
 
 POST /v1/systemone   body = a decide request ({"state": ..., "questions": ...}); returns the answers
 GET  /health         200 once the model is loaded
@@ -11,7 +11,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-from clef_decide import load_clef  # same folder
+from clef_decide import check_online, load_clef  # same folder
 
 
 def make_handler(answer, key):
@@ -69,6 +69,7 @@ def main():
     ap.add_argument("--api-key-file", required=True)  # a file, so the key never shows in `ps`
     ap.add_argument("--device", default="cuda")
     a = ap.parse_args()
+    check_online("tools/clef_server.py")
     key = Path(a.api_key_file).read_text().strip()
     server = HTTPServer(("127.0.0.1", a.port), None)  # bind first: fail fast if the port is taken
     print(f"[clef-server] loading {a.model_dir} ...", file=sys.stderr, flush=True)

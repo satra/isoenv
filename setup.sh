@@ -1,25 +1,30 @@
 #!/usr/bin/env bash
-# Entry point. Makes sure `uv` exists, then runs agentic.py.
-#   ./setup.sh fetch      online, once: download everything
-#   ./setup.sh <command>  everything else (works with the network off)
-set -euo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-export UV_CACHE_DIR="${UV_CACHE_DIR:-$HERE/cache/uv}"
-export UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR:-$HERE/cache/python}"
-export UV_PYTHON_PREFERENCE="${UV_PYTHON_PREFERENCE:-only-managed}"
-
-[ -x "$HERE/bin/uv" ] && export PATH="$HERE/bin:$PATH"   # uv shipped inside a bundle
-if ! command -v uv >/dev/null 2>&1; then
-  if [ -x "$HOME/.local/bin/uv" ]; then
-    export PATH="$HOME/.local/bin:$PATH"
-  else
-    echo "uv not found. Installing it (needs internet)."
-    curl -LsSf https://astral.sh/uv/install.sh | sh
-    export PATH="$HOME/.local/bin:$PATH"
-  fi
-fi
-
-cmd="${1:-fetch}"; [ $# -gt 0 ] && shift
-offline=(--offline)
-if [ "$cmd" = "fetch" ] && [[ " $* " != *" --offline "* ]]; then offline=(); fi
-exec uv run "${offline[@]}" --no-project --python 3.12 "$HERE/agentic.py" "$cmd" "$@"
+# The old single script. Its commands now live in assistant.sh, ml.sh, clef.sh and bundle.sh; this
+# passes an old command on to the script that has it (which does the internet check).
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+cmd="${1:-}"; [ $# -gt 0 ] && shift
+to() { echo "[isoenv] setup.sh is now split up; running: ./$*" >&2; exec "$HERE/$1" "${@:2}"; }
+case "$cmd" in
+  serve|stop)  to assistant.sh "$cmd" "$@" ;;
+  agent)       to assistant.sh aider "$@" ;;
+  convert)     to ml.sh convert "$@" ;;
+  run)         # the old default environment was the maedbhk fork
+    fork=(--fork); args=()
+    while [ $# -gt 0 ]; do case "$1" in
+      --upstream) fork=(); shift ;; --stop-llm|--restore) args+=("$1"); shift ;; *) break ;;
+    esac; done
+    to ml.sh run "${fork[@]}" "${args[@]}" "$@" ;;
+  kernel)      if [ "${1:-}" = "--upstream" ]; then to ml.sh kernel; else to ml.sh kernel --fork; fi ;;
+  decide)      to clef.sh decide "$@" ;;
+  clef-serve)  to clef.sh serve "$@" ;;
+  clef-stop)   to clef.sh stop ;;
+  bundle)      to bundle.sh pack "$@" ;;
+  *) cat >&2 <<'T'
+isoenv is now separate scripts; install only the parts you need:
+  ./assistant.sh install [--model glimmer]   coding assistant (aider, opencode) and its model
+  ./ml.sh install [--with-fork]              scikit-learn, skrub, pydra-ml (--with-fork: the maedbhk fork too)
+  ./clef.sh install                          the Clef decision model
+Each has its own doctor command. See README.md.
+T
+     exit 2 ;;
+esac

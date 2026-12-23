@@ -1,5 +1,6 @@
-# created by ./setup.sh fetch (large or machine-specific)
+# created by the install commands (large or machine-specific)
 envs/
+apps/
 models/
 cache/
 vendor/
