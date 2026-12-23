@@ -16,6 +16,8 @@ Read these together with `general.md`. Every model file is already on disk.
 - A spec is JSON. Each `clf_info` entry is one model, or a list of steps (preprocessing, imblearn
   samplers, feature selection, model) that runs exactly as written: `["module", "ClassOrFunction", {params}]`.
   An optional 4th element is a parameter grid (GridSearchCV).
+- Columns that hold categories go in `categorical_vars` (names, or `"auto"`). A single model then gets skrub's
+  TableVectorizer in front; a list of steps must handle categories in its first step.
 - TabICL and TabPFN have no built-in importances: keep gen_feature_importance false. Use
   gen_permutation_importance or gen_shap (slow: keep nsamples small).
 - Resampling happens inside each training fold. Never resample before splitting.

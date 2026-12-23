@@ -56,10 +56,9 @@ def convert(spec: dict, data_file: Path) -> tuple[dict, list[str]]:
     if cat and num and max(num) > min(cat):
         notes.append("numeric and text columns are interleaved: the fork's scaler then scales the "
                      "wrong columns. Reproduced as-is; put numeric columns first in the CSV to fix it.")
-    if cols and (0 in cat):
-        notes.append("STOP: the first feature column is text. Upstream's train_test_kernel collapses X "
-                     "to one column when X[0][0] is a string. Reorder x_indices to start with a numeric "
-                     "column (this changes the fork's scaler behaviour, see above).")
+    if len(cols) == 1 and cat:
+        notes.append("STOP: the only feature is a text column. Upstream passes that to the model as plain "
+                     "text (for text vectorizers), not as a table, so the fork's steps do not fit it.")
 
     sampler = s["oversampling_method"]
     if sampler not in (None, "none") and sampler not in SAMPLERS:

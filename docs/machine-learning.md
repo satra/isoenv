@@ -12,7 +12,7 @@ running while the machine is connected to the internet (see the README).
 
 | | What you get | Folder |
 |---|---|---|
-| `./ml.sh install` | newest scikit-learn, skrub, imbalanced-learn, SHAP, TabICLv2, and pydra-ml (nipype/pydra-ml) | `envs/ml-upstream` |
+| `./ml.sh install` | newest scikit-learn, skrub, imbalanced-learn, SHAP, TabICLv2, and pydra-ml with the pydra version senselab uses | `envs/ml-upstream` |
 | add `--with-tabpfn` | also TabPFN 2.5 and MedPFN (synthetic rows for rare outcomes). MedPFN needs one exact TabPFN version, which does not load with scikit-learn 1.10 and accepts skrub only up to 0.10, so this holds scikit-learn at 1.9 and skrub at 0.10 | `envs/ml-upstream` |
 | add `--with-fork` | also the older maedbhk fork of pydra-ml with isoenv's fixes, TabPFN and MedPFN | `envs/ml` |
 
@@ -39,11 +39,16 @@ cd workspace/my-project
 ```
 
 Run pydra-ml from your project folder: it looks for the data file named in the spec relative to the folder
-you run from, and writes its results (`out-*`, `cache-wf`, `messages`) there.
+you run from, and writes its results (`out-*`, `cache-wf`, `messages`) there. In the container, that folder must be in
+`workspace/` or given with `--share`.
 
 Jupyter starts the kernel by itself, so a notebook does not go through isoenv's internet check.
 
 ### Which pydra-ml
+
+isoenv installs the branch `claude/pydra-r31-skrub-categorical` of nipype/pydra-ml. It works with scikit-learn 1.10, handles
+columns that hold categories, and takes pydra from a fixed commit of satra/pydra, the one senselab uses. Once the branch is
+merged, change the default to `master`: it is the one line `UPSTREAM_REF` in `lib/ml.py`.
 
 `PYDRA_ML_UPSTREAM_REPO` and `PYDRA_ML_UPSTREAM_REF` choose the repository and the branch, tag or commit.
 A branch may point uv at commits of other repositories in its `pyproject.toml` (`[tool.uv.sources]`); the
@@ -52,6 +57,19 @@ install follows that.
 ```bash
 PYDRA_ML_UPSTREAM_REF=my-branch ./ml.sh install --only repos envs
 ```
+
+### Columns that hold categories
+
+Name them in the spec, or use `"auto"` for every feature column that is not numeric:
+
+```json
+"x_indices": ["age", "bmi", "site", "stage"],
+"categorical_vars": ["site", "stage"]
+```
+
+A single model is then placed after skrub's `TableVectorizer`, filling in of missing values, and scaling, all fitted on the
+training part of each split. A list of steps is used as written, so its first step must handle categories. Details are in
+`vendor/pydra-ml-upstream/README.md`, with an example in `examples/classification_mixed_spec.json` there.
 
 ### Tabular foundation models in a spec
 
@@ -192,14 +210,15 @@ cd workspace/my-project
 ```
 
 `convert` prints every way the result can differ from the fork (see the table above). It refuses to
-continue in the one case upstream cannot handle: a text column as the first feature column. A spec that uses
+continue in the one case upstream cannot handle: a single feature column that is text. A spec that uses
 TabPFN or MedPFN needs `./ml.sh install --with-tabpfn`.
 
 Tested by running a spec on the original fork and its converted version on upstream (mixed number
 and text columns with missing values, SMOTE, feature selection, two models, 4 splits): ROC AUC was
 identical to 4 decimals on every split. A second spec (no feature selection, SMOTE-Tomek, a grid of
 settings), converted and run with `convert --run` with the network blocked, matched the
-patched fork to 6 decimals on ROC AUC, average precision and balanced accuracy for every split.
+patched fork to 6 decimals on ROC AUC, average precision and balanced accuracy for every split. With the current default
+branch, two converted specs (one with a text column first) again matched the patched fork to 6 decimals on every split.
 
 ## 5. Clef: ask a decision question
 
