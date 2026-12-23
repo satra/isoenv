@@ -222,7 +222,7 @@ Set these as environment variables, e.g. `LLM_REASONING=xhigh ./assistant.sh aid
 | `OPENCODE_VERSION` | `1.19.6` | opencode release |
 | `LLM_BACKEND` | `llamacpp` | `vllm` serves Qwen3-Coder with vLLM instead: slower to start, faster for several assistants at once (`VLLM_GPU_UTIL`, `VLLM_KV_DTYPE`) |
 | `CLEF_VARIANT` | `flash` | `flash` (small) or `full` |
-| `PYDRA_ML_UPSTREAM_REPO`, `PYDRA_ML_UPSTREAM_REF` | nipype/pydra-ml, `claude/pydra-r31-skrub-categorical` | which pydra-ml to install; the default is set in `lib/ml.py` |
+| `PYDRA_ML_UPSTREAM_REPO`, `PYDRA_ML_UPSTREAM_REF` | nipype/pydra-ml, `master` | which pydra-ml to install |
 | `PYDRA_ML_REPO`, `PYDRA_ML_REF`, `PYDRA_ML_PATCH` | maedbhk fork, `master`, `1` | the fork, and whether to apply isoenv's fixes |
 | `MEDPFN_REPO`, `MEDPFN_REF` | huthvincent/MedPFN, `v0.1.0` | which MedPFN |
 | `TORCH_BACKEND` | chosen automatically | force a PyTorch build, e.g. `cu128` |
@@ -244,7 +244,7 @@ Tested on a machine without a GPU, with the network blocked except for `install`
 - `./assistant.sh install` for the programs, then serving a tiny stand-in model that has Muse Glimmer 1.5's structure and chat
   format, with the real llama.cpp release and isoenv's settings;
 - aider, and opencode in the terminal, the browser and as a single command, each editing a file through a stand-in server;
-- `./ml.sh install` with the current pydra-ml branch, also with `--with-tabpfn`: all tests of pydra-ml and `pydra_ext` pass with
+- `./ml.sh install` with pydra-ml from December 23, 2026 (commit `7c58ed7`), also with `--with-tabpfn`: all tests of pydra-ml and `pydra_ext` pass with
   scikit-learn 1.10 and 1.9, a spec with categories runs to the end, and converted fork specs give the fork's scores.
   TabICL's code works with scikit-learn 1.10;
 - `./container.sh` with Apptainer 1.4.2 as an ordinary user: installing the assistant's programs and `ml.sh`, whose pydra-ml tests

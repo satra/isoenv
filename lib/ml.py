@@ -25,10 +25,9 @@ from common import (CODE, ENVS, LOCKS, MODELS, VENDOR, WORK, Report, base_env, c
                     gpu_info, hf_get, make_env, pip, py, record_torch_backend, run, say)
 
 # Current pydra-ml. Its own pyproject.toml may point uv at commits of other repositories
-# ([tool.uv.sources]); the install follows that. This branch adds current scikit-learn, categorical columns and
-# the pydra version senselab uses; change the name here once it is merged.
+# ([tool.uv.sources]); the install follows that. Now it takes pydra from the commit senselab uses.
 UPSTREAM_REPO = os.environ.get("PYDRA_ML_UPSTREAM_REPO", "https://github.com/nipype/pydra-ml")
-UPSTREAM_REF = os.environ.get("PYDRA_ML_UPSTREAM_REF", "claude/pydra-r31-skrub-categorical")
+UPSTREAM_REF = os.environ.get("PYDRA_ML_UPSTREAM_REF", "master")
 # The maedbhk fork (pydra before 1.0), with the fixes in patches/. Installed only with --with-fork.
 FORK_REPO = os.environ.get("PYDRA_ML_REPO", "https://github.com/maedbhk/pydra-ml")
 FORK_REF = os.environ.get("PYDRA_ML_REF", "master")

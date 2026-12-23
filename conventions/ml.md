@@ -18,6 +18,8 @@ Read these together with `general.md`. Every model file is already on disk.
   An optional 4th element is a parameter grid (GridSearchCV).
 - Columns that hold categories go in `categorical_vars` (names, or `"auto"`). A single model then gets skrub's
   TableVectorizer in front; a list of steps must handle categories in its first step.
+- With `"permute": [false, true]`, pydra-ml shuffles the labels 1000 times by default: 1000 extra fits per model and split.
+  Set `"n_permutations": 20` while testing a spec. Tell the user the number of fits before a full run.
 - TabICL and TabPFN have no built-in importances: keep gen_feature_importance false. Use
   gen_permutation_importance or gen_shap (slow: keep nsamples small).
 - Resampling happens inside each training fold. Never resample before splitting.

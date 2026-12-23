@@ -68,6 +68,17 @@ def test_existing_pipeline_kept_and_stratified_noted(tmp_path):
     assert any("stratified" in n for n in notes)
 
 
+def test_splits_and_permutations(tmp_path):
+    p, df = make_csv(tmp_path)
+    out, notes = convert(spec_for(df, permute=[False, True]), p)
+    assert out["stratify"] is False and "n_permutations" not in out
+    assert any("3,000 extra" in n for n in notes)
+    out, notes = convert(spec_for(df, permute=[False, True], n_permutations=20), p)
+    assert not any("extra model fits" in n for n in notes)
+    out, _ = convert(spec_for(df, split_method="stratified_kfold", test_size=None), p)
+    assert "stratify" not in out  # upstream's default keeps class proportions
+
+
 def test_text_first_column(tmp_path):
     p, df = make_csv(tmp_path, text_first=True)
     out, notes = convert(spec_for(df), p)

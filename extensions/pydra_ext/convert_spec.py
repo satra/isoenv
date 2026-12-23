@@ -88,11 +88,19 @@ def convert(spec: dict, data_file: Path) -> tuple[dict, list[str]]:
     out["clf_info"] = new_clf
 
     if s["split_method"] == "stratified_kfold":
-        notes.append("split_method 'stratified_kfold' has no upstream equivalent: upstream always uses "
-                     "a (group) shuffle split, so splits differ and are not stratified.")
+        notes.append("split_method 'stratified_kfold': upstream draws repeated random splits that keep the class "
+                     "proportions, not folds, so the test sets differ from the fork's.")
         if out.get("test_size") is None:
             out["test_size"] = round(1 / s["n_splits"], 4)
             notes.append(f"test_size was null (k-fold); set to 1/n_splits = {out['test_size']}")
+    else:
+        out.setdefault("stratify", False)
+        notes.append("stratify is set to false, so the splits are the fork's. Remove it to use upstream's default, "
+                     "which keeps the class proportions in every split.")
+    if {True, False} <= set(s.get("permute", [])) and "n_permutations" not in out:
+        fits = 1000 * s["n_splits"] * len(models)
+        notes.append(f"comparison with chance: upstream shuffles the labels 1000 times by default, up to {fits:,} "
+                     'extra model fits here. Add "n_permutations": 20 for a trial run, or 0 to skip it.')
     if s["feature_selection"]:
         notes.append("feature selection: cross-validation scores match. The FINAL model differs: the fork "
                      f"keeps features chosen across splits ('{s['feature_selection_strategy']}'); upstream "
@@ -104,7 +112,9 @@ def convert(spec: dict, data_file: Path) -> tuple[dict, list[str]]:
         notes.append("f1/precision/recall: the fork tuned the decision threshold on each test split "
                      "(optimistic); upstream uses the model's predicted labels, so these will be lower.")
     if any(len(m) == 4 for m in models if not isinstance(m[0], list)):
-        notes.append("param-grid (4th element) entries: the original fork could not run these.")
+        notes.append("param-grid (4th element) entries: the original fork could not run these. Upstream tunes the whole "
+                     'pipeline by default; add "revised_statistics": false to tune the model step alone, as the '
+                     "patched fork does.")
     return out, notes
 
 

@@ -46,9 +46,8 @@ Jupyter starts the kernel by itself, so a notebook does not go through isoenv's 
 
 ### Which pydra-ml
 
-isoenv installs the branch `claude/pydra-r31-skrub-categorical` of nipype/pydra-ml. It works with scikit-learn 1.10, handles
-columns that hold categories, and takes pydra from a fixed commit of satra/pydra, the one senselab uses. Once the branch is
-merged, change the default to `master`: it is the one line `UPSTREAM_REF` in `lib/ml.py`.
+isoenv installs the `master` branch of nipype/pydra-ml. It works with scikit-learn 1.10, handles columns that hold categories,
+and takes pydra from a fixed commit of satra/pydra, the one senselab uses.
 
 `PYDRA_ML_UPSTREAM_REPO` and `PYDRA_ML_UPSTREAM_REF` choose the repository and the branch, tag or commit.
 A branch may point uv at commits of other repositories in its `pyproject.toml` (`[tool.uv.sources]`); the
@@ -70,6 +69,20 @@ Name them in the spec, or use `"auto"` for every feature column that is not nume
 A single model is then placed after skrub's `TableVectorizer`, filling in of missing values, and scaling, all fitted on the
 training part of each split. A list of steps is used as written, so its first step must handle categories. Details are in
 `vendor/pydra-ml-upstream/README.md`, with an example in `examples/classification_mixed_spec.json` there.
+
+### Statistics
+
+Since December 2026, pydra-ml uses new defaults, so scores and p-values differ from older runs:
+
+- Splits keep the proportion of each class (`"stratify": "auto"`).
+- With `"permute": [false, true]`, each model is compared with chance by shuffling the labels 1000 times. That is 1000 extra
+  fits per model and split: 50,000 for one model with 50 splits. A small example with 4,000 quick fits ran longer than 100 seconds
+  on 4 CPU cores, and TabICL or TabPFN would take far longer. Set `"n_permutations": 20` while trying a spec, and use at
+  least 1000 for results you report.
+- `"revised_statistics": true` corrects several calculations.
+
+To get the older behavior, set `"stratify": false`, `"n_permutations": 0` and `"revised_statistics": false`. The reasons are
+under "Statistics" in `vendor/pydra-ml-upstream/README.md`.
 
 ### Tabular foundation models in a spec
 
@@ -191,14 +204,16 @@ regression targets (`balance_target`), and fixed several report problems that ar
 (an invalid between-model comparison test, wrong SHAP summary statistics, SHAP based on labels
 instead of probabilities, unseeded shuffled-label runs, merged names for similar models).
 
-Everything the fork adds can be written as an upstream pipeline, **except stratified splits**:
+Everything the fork adds can be written for upstream, except stratified folds:
 
 | Fork spec setting | In upstream |
 |---|---|
 | built-in preprocessing (fill in missing values, one-hot encode text columns, scale) | `pydra_ext.fork_compat.preprocessor` and `.scaler` steps |
 | `oversampling_method` | an imbalanced-learn step, e.g. `["imblearn.over_sampling", "SMOTE", {"random_state": 42}]` |
 | `feature_selection` | a `pydra_ext.fork_compat.select_from_model` step. Cross-validation is identical; the final model selects features on all data instead of combining the per-split choices (`feature_selection_strategy` has no equivalent) |
-| `split_method: "stratified_kfold"` | **no equivalent**: upstream always uses a random (group) split |
+| `split_method: "stratified_kfold"` | repeated random splits that keep the class proportions (upstream's default), so the test sets differ |
+| any other `split_method` | `"stratify": false`, which gives the fork's splits |
+| a grid of settings (4th element) | works; upstream tunes the whole pipeline, which can change scores. `"revised_statistics": false` gives the patched fork's scores |
 | threshold-tuned F1/precision/recall | not offered (it inflated scores; see the fixes above) |
 
 Convert a spec written for the fork, and optionally run it on upstream straight away:
@@ -209,7 +224,8 @@ cd workspace/my-project
 ../../ml.sh convert specs/my_fork_spec.json --run --stop-llm --restore   # convert, free the GPU, run
 ```
 
-`convert` prints every way the result can differ from the fork (see the table above). It refuses to
+`convert` prints every way the result can differ from the fork (see the table above), and how many extra fits the comparison
+with chance will take. Read that before you use `--run`. It refuses to
 continue in the one case upstream cannot handle: a single feature column that is text. A spec that uses
 TabPFN or MedPFN needs `./ml.sh install --with-tabpfn`.
 
@@ -217,8 +233,9 @@ Tested by running a spec on the original fork and its converted version on upstr
 and text columns with missing values, SMOTE, feature selection, two models, 4 splits): ROC AUC was
 identical to 4 decimals on every split. A second spec (no feature selection, SMOTE-Tomek, a grid of
 settings), converted and run with `convert --run` with the network blocked, matched the
-patched fork to 6 decimals on ROC AUC, average precision and balanced accuracy for every split. With the current default
-branch, two converted specs (one with a text column first) again matched the patched fork to 6 decimals on every split.
+patched fork to 6 decimals on ROC AUC, average precision and balanced accuracy for every split. With pydra-ml
+from December 23, 2026, three converted specs again matched it to 6 decimals on every split: one with feature selection, one
+with a text column first, and a grid of settings with `"revised_statistics": false`.
 
 ## 5. Clef: ask a decision question
 
