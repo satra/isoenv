@@ -17,7 +17,7 @@ COMMANDS = [
     ["ml.sh", "install"], ["ml.sh", "run", "--", "true"], ["ml.sh", "convert", "x.json"], ["ml.sh", "kernel"],
     ["ml.sh", "doctor"], ["run-ml", "true"], ["run-upstream", "true"],
     ["clef.sh", "install"], ["clef.sh", "serve"], ["clef.sh", "stop"], ["clef.sh", "decide", "x.json"],
-    ["clef.sh", "doctor"], ["bundle.sh", "pack", "x.tar"], ["setup.sh", "serve"], ["setup.sh", "run", "true"],
+    ["clef.sh", "doctor"], ["container.sh", "assistant.sh", "install"], ["bundle.sh", "pack", "x.tar"], ["setup.sh", "serve"], ["setup.sh", "run", "true"],
     ["python3", "tools/hf_get.py", "a/b"], ["python3", "tools/clef_decide.py", "--model-dir", "x", "x.json"],
     ["python3", "tools/clef_server.py", "--model-dir", "x", "--port", "1", "--api-key-file", "x"],
 ]
@@ -29,7 +29,7 @@ class OnlineCheck(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
 
     def env(self, connected: bool, **extra) -> dict:
-        for name in ("curl", "timeout"):
+        for name in ("curl", "timeout", "apptainer"):  # apptainer: container.sh stops earlier without it
             f = Path(self.tmp.name) / name
             f.write_text(f"#!/bin/sh\nexit {0 if connected else 1}\n")
             f.chmod(0o755)

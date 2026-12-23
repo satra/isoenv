@@ -8,6 +8,7 @@ run/
 bin/
 locks/
 *.tar
+isoenv-*.out
 *.tar.gz
 __pycache__/
 .pytest_cache/

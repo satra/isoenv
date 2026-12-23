@@ -8,6 +8,7 @@ with the network off. It comes in separate parts; install only the ones you want
 | `./assistant.sh` | A coding assistant: an open model on your GPU, used through **aider** or **opencode** | NVIDIA GPU, 24 GB (16 GB for the smallest model); about 25 GB of disk |
 | `./ml.sh` | Python environments for tabular machine learning: scikit-learn, skrub, pydra-ml, TabICLv2 | about 15 GB of disk; a GPU helps |
 | `./clef.sh` | **Clef**, a model that answers multiple-choice questions with probabilities | NVIDIA GPU; about 30 GB of disk |
+| `./container.sh` | Runs any of these in an **Apptainer** container with no network, where only the folders you name are visible (section 5) | Apptainer; 260 MB of disk |
 | `./bundle.sh` | Packs whatever you installed for a machine that never goes online | |
 
 `ml.sh` and `clef.sh` are described in [docs/machine-learning.md](docs/machine-learning.md). The rest of this page is
@@ -21,7 +22,7 @@ cd isoenv
 ```
 
 You need x86-64 Linux, `git`, `curl`, and the NVIDIA driver. Everything else is installed for you, inside
-this folder, by **uv** (a Python installer, which is itself installed if missing).
+this folder, by **uv** (a Python installer, itself placed in `bin/` if missing).
 
 ## 2. The internet check
 
@@ -49,7 +50,7 @@ code. It cannot cover programs started outside these scripts, such as a Jupyter 
 `envs/<name>/bin/python`.
 
 > The programs are also told to stay offline and to send no usage statistics. All of this is a safety rail,
-> not a wall. For a guarantee, block outgoing traffic at the machine or network level.
+> not a wall. For a guarantee, use the container (section 5), or block outgoing traffic at the machine or network level.
 
 ## 3. Install the assistant
 
@@ -122,7 +123,73 @@ local tools can use it too.
 The assistant reads `conventions/general.md`. Where `ml.sh` is installed, it also reads the machine learning notes and can
 run code in those environments.
 
-## 5. Move everything to a machine with no internet
+## 5. Run it in a container
+
+`./container.sh` goes in front of any isoenv command. It needs Linux with
+[Apptainer](https://apptainer.org/docs/admin/main/installation.html), but no administrator rights.
+
+```bash
+./container.sh assistant.sh install --model glimmer      # once, online; asks first
+./container.sh check                                     # shows what the container can and cannot reach
+./container.sh assistant.sh doctor --require-offline --smoke
+./container.sh assistant.sh opencode                     # work in workspace/
+./container.sh assistant.sh aider --dir ~/code/project   # work on another project
+```
+
+| | Inside the container |
+|---|---|
+| Network | None. Only `install` has a connection, and it asks first. |
+| Can change | `workspace/`, and the project given with `--dir` (its whole git repository) |
+| Can read | this isoenv folder |
+| Cannot see | the rest of your home folder, other disks, SSH keys, running programs, your environment variables |
+
+The network is off because the container has no connection of its own, so there is no question to answer. The first program
+inside checks this and stops if it finds a connection. If Apptainer cannot turn the network off on your machine, the
+command fails instead of running open.
+
+**Give it one more folder** with `--read` (look only) or `--share` (look and change), before the command:
+
+```bash
+./container.sh --read ~/data --share ~/results assistant.sh opencode --dir ~/code/project
+```
+
+Your home folder, `/`, and folders that hold isoenv are refused.
+
+Good to know:
+- During `install` the network is on, and the container can write downloads into this folder, but not change the scripts.
+- Each command starts its own model server and stops it at the end, so the model loads each time. `serve` and
+  `opencode --web` are refused, because nothing outside could reach them. opencode's session history is not kept.
+- The assistant can change any file in a project you share, including tests and `.git/hooks`. Read its changes before you run
+  that project outside the container.
+- The container shares the Linux kernel and the GPU driver with your machine. It is a strong fence against accidents and a
+  misled assistant, not a virtual machine.
+- If the machine cannot use image files, the image is unpacked into a folder instead. If it was downloaded on one machine and
+  fails on another, delete `cache/container/` and run it again.
+
+### On a Slurm cluster (MIT ORCD)
+
+Clone isoenv onto scratch or project storage, not the home folder: it needs about 25 GB. Then, from the isoenv folder:
+
+```bash
+ISOENV_ACCEPT_ONLINE=1 sbatch slurm/install.sh     # CPU job: downloads the programs and Muse Glimmer
+sbatch slurm/glimmer-test.sh                       # GPU job, after the first has finished
+```
+
+A job has nobody to ask, so `ISOENV_ACCEPT_ONLINE=1` is your yes. The second job checks the isolation, loads the model, asks one
+question, has opencode write a small program and runs it, and reports speed and GPU memory. The last line of
+`isoenv-glimmer-<job>.out` is `PASSED` or `FAILED`. Both use ORCD's partitions; `sbatch` options override them, e.g.
+`sbatch -p mit_preemptable --gres=gpu:h100:1 slurm/glimmer-test.sh`.
+
+To work interactively, start a job with a GPU and use the same commands:
+
+```bash
+srun --pty -p mit_normal_gpu --gres=gpu:l40s:1 -c 8 --mem=48G -t 2:00:00 bash
+./container.sh assistant.sh opencode --dir /path/to/project
+```
+
+The container also gets around the older Linux on ORCD, where llama.cpp would have to be compiled.
+
+## 6. Move everything to a machine with no internet
 
 On the online machine, after installing:
 
@@ -141,7 +208,7 @@ mkdir isoenv && tar -xf isoenv-offline.tar -C isoenv && cd isoenv
 The bundle leaves out `workspace/` (your code) and pydra-ml results. It includes `uv` and Python, so the other machine
 needs only its NVIDIA driver. Both machines need x86-64 Linux.
 
-## 6. Settings
+## 7. Settings
 
 Set these as environment variables, e.g. `LLM_REASONING=xhigh ./assistant.sh aider`.
 
@@ -163,13 +230,13 @@ Set these as environment variables, e.g. `LLM_REASONING=xhigh ./assistant.sh aid
 Downloaded programs are checked against known checksums, and Muse Glimmer is pinned to one commit. `locks/` records the exact
 version of everything else.
 
-## 7. If you used `setup.sh`
+## 8. If you used `setup.sh`
 
 `setup.sh` still accepts its old commands and passes them to the new scripts, except `fetch` and `doctor`, which each script now
 has for itself. After `git pull`, run `./assistant.sh install --only programs` once: the model server is now llama.cpp's own
 program, not its Python version. Weights you already have are used as they are.
 
-## 8. What has and has not been tested
+## 9. What has and has not been tested
 
 Tested on a machine without a GPU, with the network blocked except for `install`:
 - the internet check in every script: online and offline, with and without a terminal, and each answer
@@ -179,10 +246,14 @@ Tested on a machine without a GPU, with the network blocked except for `install`
 - aider, and opencode in the terminal, the browser and as a single command, each editing a file through a stand-in server;
 - `./ml.sh install` with and without the fork, the tests of pydra-ml and `pydra_ext`, and TabICL and skrub's handling of
   categorical columns with scikit-learn 1.10;
+- `./container.sh` with Apptainer 1.4.2 as an ordinary user: installing the programs; no route to the internet from inside; files
+  outside the shared folders and isoenv's own scripts out of reach; aider and opencode editing a project; a machine that
+  cannot use image files; and the guard, by starting the container with a network on purpose;
 - packing a bundle, and rebuilding everything from it with no network and no `uv`.
 
 Not tested, because it needs a GPU: Muse Glimmer or Qwen3-Coder answering, the GPU memory figures, compiling
-llama.cpp on older Linux, the vLLM backend, and Clef. The Hugging Face downloads were not run in this round either. Run each `doctor` first; it checks
+llama.cpp on older Linux, the vLLM backend, Clef, and the GPU inside the container. The two Slurm jobs have not been run on a
+cluster, and `ml.sh` and `clef.sh` have not been installed through the container. The Hugging Face downloads were not run in this round either. Run each `doctor` first; it checks
 most of this.
 
 ## Folder layout
@@ -190,11 +261,12 @@ most of this.
 | Folder | Contents |
 |---|---|
 | `workspace/` | your code |
+| `slurm/` | the two cluster jobs |
 | `lib/`, `tools/`, `conventions/`, `extensions/`, `patches/` | isoenv itself: the scripts' code, helpers, notes for the assistant, `pydra_ext`, the fork's fixes |
-| `apps/` | llama.cpp and opencode |
+| `apps/`, `bin/` | llama.cpp and opencode; uv |
 | `envs/` | Python environments: `agent` (aider), `ml-upstream` and `ml` (machine learning), `clef`, `hf` (downloads) |
 | `models/` | model files |
 | `vendor/` | source code of pydra-ml and MedPFN |
 | `locks/` | exact versions of everything downloaded |
-| `cache/` | saved downloads, so environments can be rebuilt offline |
+| `cache/` | saved downloads, so environments can be rebuilt offline, and the container image |
 | `run/` | logs, ports, the password and settings of running servers |

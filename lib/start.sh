@@ -38,9 +38,9 @@ if ! command -v uv >/dev/null 2>&1; then
   if [ ${#needs[@]} -eq 0 ]; then
     echo "[isoenv] uv is not installed yet; run ./$part.sh install first" >&2; exit 1
   fi
-  echo "[isoenv] uv (the Python installer) not found; installing it from astral.sh"
-  curl -LsSf https://astral.sh/uv/install.sh | sh
-  export PATH="$HOME/.local/bin:$PATH"
+  echo "[isoenv] uv (the Python installer) not found; installing it from astral.sh into bin/"
+  curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR="$ROOT/bin" UV_NO_MODIFY_PATH=1 sh
+  export PATH="$ROOT/bin:$PATH"
 fi
 offline=(--offline)
 [ ${#needs[@]} -gt 0 ] && offline=()
