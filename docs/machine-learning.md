@@ -17,6 +17,8 @@ running while the machine is connected to the internet (see the README).
 | add `--with-fork` | also the older maedbhk fork of pydra-ml with isoenv's fixes, TabPFN and MedPFN | `envs/ml` |
 
 Run it on the GPU machine itself, or one with the same NVIDIA driver, so the right PyTorch is chosen.
+On a machine without a GPU, name the CUDA version instead: `TORCH_BACKEND=cu128 ./ml.sh install`. To install in the container, put
+`./container.sh` in front: `TORCH_BACKEND=cu128 ./container.sh ml.sh install`.
 
 **Already using isoenv?** `run-ml` still means the fork and `run-upstream` still means current pydra-ml,
 so existing specs keep running where they did. A plain `./ml.sh install` no longer installs the fork, and

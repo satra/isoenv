@@ -14,6 +14,64 @@ with the network off. It comes in separate parts; install only the ones you want
 `ml.sh` and `clef.sh` are described in [docs/machine-learning.md](docs/machine-learning.md). The rest of this page is
 about the assistant and what all the scripts share.
 
+## Step by step: opencode in a terminal, with no network
+
+This sets up the assistant in an Apptainer container and opens opencode on your project. Section 5 explains what the container
+can and cannot see.
+
+**1. Get isoenv**, on a disk with about 25 GB free (add 15 GB for `ml.sh`, 30 GB for `clef.sh`):
+
+```bash
+git clone https://github.com/satra/isoenv.git
+cd isoenv
+```
+
+**2. Check that Apptainer is there.** On many clusters it is a module, and only works inside a job:
+
+```bash
+apptainer --version || module load apptainer
+```
+
+**3. Optional: give a Hugging Face token.** No model here needs one. It helps on shared networks, where Hugging Face may slow
+down or block downloads without a login. Make a read-only token at <https://huggingface.co/settings/tokens>, then type:
+
+```bash
+read -rs HF_TOKEN && export HF_TOKEN      # paste the token and press Enter; it is not shown or kept in the shell history
+```
+
+An earlier `hf auth login` is not used. The container gives the token to `install` only, never to the assistant.
+
+**4. Install, while online.** Each command asks before it uses the network:
+
+```bash
+./container.sh assistant.sh install                   # the assistant and Muse Glimmer
+TORCH_BACKEND=cu128 ./container.sh ml.sh install      # optional: machine learning tools
+TORCH_BACKEND=cu128 ./container.sh clef.sh install    # optional: Clef
+unset HF_TOKEN
+```
+
+This step needs no GPU. `TORCH_BACKEND` names the CUDA version for PyTorch; without it, an install on a machine with no GPU gets
+a PyTorch that cannot use one. In a batch job, set `ISOENV_ACCEPT_ONLINE=1`, as nobody can answer the question.
+
+**5. Check, on the GPU machine.** From here on the container has no network. Every line should say `[ok]`:
+
+```bash
+./container.sh check
+./container.sh assistant.sh doctor --require-offline --smoke
+```
+
+**6. Open opencode on your project**, in the same terminal:
+
+```bash
+./container.sh assistant.sh opencode --dir /path/to/project
+```
+
+The model loads first, then opencode fills the terminal. Type what you want in plain English and press Enter. opencode edits files
+directly and asks before it runs a command. Type `/exit` to leave; this also stops the model and frees the GPU. Then look at what
+changed with `git diff`, and commit what you want to keep: opencode does not commit, and its session history is not kept.
+
+On a cluster, do steps 5 and 6 in an interactive GPU job. "On a Slurm cluster" in section 5 has the commands for MIT ORCD.
+
 ## 1. Get it
 
 ```bash
@@ -216,6 +274,7 @@ Set these as environment variables, e.g. `LLM_REASONING=xhigh ./assistant.sh aid
 | Setting | Default | Meaning |
 |---|---|---|
 | `ISOENV_ACCEPT_ONLINE` | not set | `1` accepts an internet connection in advance (section 2) |
+| `HF_TOKEN` | not set | Hugging Face token, used by `install` only. No model here needs one; it avoids limits on downloads without a login |
 | `LLM_PROFILE` | the model installed last | which model to use for this command |
 | `LLM_REASONING` | `high` | how much Muse Glimmer thinks: `low`, `medium`, `high`, `xhigh` |
 | `LLM_PORT`, `CLEF_PORT` | `8080`, `8090` | local ports; the next free one is used if taken |
