@@ -9,6 +9,11 @@
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=16G
 #SBATCH --output=%x-%j.out
+# ORCD's compute nodes have Apptainer only as a module.
+if ! command -v apptainer >/dev/null; then
+  type -t module >/dev/null || . /etc/profile
+  module load "${APPTAINER_MODULE:-apptainer/1.4.2}"
+fi
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-.}"
 [ $# -gt 0 ] || set -- --model glimmer

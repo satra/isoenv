@@ -180,10 +180,11 @@ question, has opencode write a small program and runs it, and reports speed and 
 `isoenv-glimmer-<job>.out` is `PASSED` or `FAILED`. Both use ORCD's partitions; `sbatch` options override them, e.g.
 `sbatch -p mit_preemptable --gres=gpu:h100:1 slurm/glimmer-test.sh`.
 
-To work interactively, start a job with a GPU and use the same commands:
+To work interactively, start a job with a GPU, load Apptainer, and use the same commands:
 
 ```bash
 srun --pty -p mit_normal_gpu --gres=gpu:l40s:1 -c 8 --mem=48G -t 2:00:00 bash
+module load apptainer/1.4.2
 ./container.sh assistant.sh opencode --dir /path/to/project
 ```
 
