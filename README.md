@@ -176,7 +176,7 @@ Every line should say `[ok]`. `--smoke` asks the model one question.
 
 | `--model` | Model | File | GPU memory (estimate) | Context |
 |---|---|---|---|---|
-| `glimmer` (default) | Meta Muse Glimmer 1.5 30B, 4-bit | 16 GB | 20 GB | 128K tokens |
+| `glimmer` (default) | Meta Muse Glimmer 1.5 30B, 4-bit | 16 GB | 17 GB, measured | 128K tokens |
 | `coder30b` | Qwen3-Coder 30B, 4-bit | 19 GB | 22 GB | 32K tokens |
 | `coder30b-lite` | the same, 3-bit | 14 GB | 16 GB | 32K tokens |
 
@@ -359,10 +359,17 @@ Tested on a machine without a GPU, with the network blocked except for `install`
   cannot use image files; and the guard, by starting the container with a network on purpose;
 - packing a bundle, and rebuilding everything from it with no network and no `uv`.
 
-Not tested, because it needs a GPU: Muse Glimmer or Qwen3-Coder answering, the GPU memory figures, compiling
-llama.cpp on older Linux, the vLLM backend, Clef, and the GPU inside the container. The two Slurm jobs have not been run on a
-cluster, and `clef.sh` has not been installed through the container. The Hugging Face downloads were not run in this round either. Run each `doctor` first; it checks
-most of this.
+Tested on MIT ORCD on December 29, 2026, on an NVIDIA A100 (80 GB) with the network off:
+- `slurm/install.sh` and `slurm/glimmer-test.sh`, and installing `ml.sh` and `clef.sh` through the container, with their Hugging Face
+  downloads;
+- Muse Glimmer through opencode and aider, each fixing a bug and adding a function in a small project. It used 17 GB of GPU memory
+  with its full 128K context, loaded in about 50 to 75 seconds, and wrote about 50 tokens per second;
+- opencode's terminal interface, both ways described at the top of this page. For way A, that was a plain Apptainer container in which
+  `./assistant.sh` ran directly;
+- Clef-flash with `decide` and `serve` (about 8 GB of GPU memory), TabICLv2, and a small pydra-ml run on the GPU.
+
+Not tested: a GPU with 24 GB, Qwen3-Coder, compiling llama.cpp on older Linux, the vLLM backend, the full Clef model, installing with
+`HF_TOKEN` set, and aider's interactive terminal use with a real model. Run each `doctor` first; it checks most of this.
 
 ## Folder layout
 

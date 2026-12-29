@@ -266,7 +266,7 @@ the GPU together; with `LLM_PROFILE=coder30b-lite` they might (not yet measured)
 
 Clef returns a probability for each option. Treat it as a second opinion to test with
 cross-validation, not as a statistical result. The default is the smaller **Clef-flash**
-(`CLEF_VARIANT=flash`, 19 GB download, about 6 GB of GPU memory, an estimate); `CLEF_VARIANT=full` downloads the larger Clef
+(`CLEF_VARIANT=flash`, 19 GB download, about 8 GB of GPU memory, measured); `CLEF_VARIANT=full` downloads the larger Clef
 (54 GB download, about 16 GB of GPU memory, an estimate). Both are shrunk to 4-bit precision when loaded so they fit
 the GPU. (The "clef-4bit" files on Hugging Face are for Apple computers only, so they are not used.)
 Questions with images or videos need the `torchvision` package (installed by `install`; if an older
