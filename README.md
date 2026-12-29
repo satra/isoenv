@@ -111,6 +111,8 @@ On a cluster, do steps 3 and 4 in an interactive GPU job. "On a Slurm cluster" i
 - The model loads first, then opencode fills the terminal. Type what you want in plain English and press Enter. opencode edits
   files directly and asks before it runs a command. Type `/exit` to leave.
 - opencode does not commit. Look at what changed with `git diff`, and commit what you want to keep.
+- **To use aider instead**, write `aider` where the commands say `opencode`; `install` sets up both, with the same model. aider
+  saves each change as a git commit, so you can undo it with `git revert`. It also leaves with `/exit`. Section 4 compares the two.
 - Installing needs no GPU, but on a machine without one, put `TORCH_BACKEND=cu128` in front of the `ml.sh` and `clef.sh` installs.
   Otherwise they get a PyTorch that cannot use a GPU.
 - In a batch job, set `ISOENV_ACCEPT_ONLINE=1` for the install, as nobody can answer the question.
