@@ -57,8 +57,8 @@ code. It cannot cover programs started outside these scripts, such as a Jupyter 
 On the GPU machine, while online:
 
 ```bash
-./assistant.sh install                     # Qwen3-Coder, the default model
-./assistant.sh install --model glimmer     # or Muse Glimmer 1.5
+./assistant.sh install                      # Muse Glimmer 1.5, the default model
+./assistant.sh install --model coder30b     # or Qwen3-Coder
 ```
 
 This downloads llama.cpp (the program that runs the model), aider, opencode and the model. Then disconnect and check:
@@ -73,9 +73,9 @@ Every line should say `[ok]`. `--smoke` asks the model one question.
 
 | `--model` | Model | File | GPU memory (estimate) | Context |
 |---|---|---|---|---|
-| `coder30b` (default) | Qwen3-Coder 30B, 4-bit | 19 GB | 22 GB | 32K tokens |
+| `glimmer` (default) | Meta Muse Glimmer 1.5 30B, 4-bit | 16 GB | 20 GB | 128K tokens |
+| `coder30b` | Qwen3-Coder 30B, 4-bit | 19 GB | 22 GB | 32K tokens |
 | `coder30b-lite` | the same, 3-bit | 14 GB | 16 GB | 32K tokens |
-| `glimmer` | Meta Muse Glimmer 1.5 30B, 4-bit | 16 GB | 20 GB | 128K tokens |
 
 The model you install last is the one used from then on. To switch between installed models, stop the server and run
 `install --model <name> --only weights` again (nothing is downloaded twice), or set `LLM_PROFILE=<name>` for one command.
@@ -129,7 +129,7 @@ run code in those environments.
 [Apptainer](https://apptainer.org/docs/admin/main/installation.html), but no administrator rights.
 
 ```bash
-./container.sh assistant.sh install --model glimmer      # once, online; asks first
+./container.sh assistant.sh install                      # once, online; asks first
 ./container.sh check                                     # shows what the container can and cannot reach
 ./container.sh assistant.sh doctor --require-offline --smoke
 ./container.sh assistant.sh opencode                     # work in workspace/
@@ -234,7 +234,8 @@ version of everything else.
 
 `setup.sh` still accepts its old commands and passes them to the new scripts, except `fetch` and `doctor`, which each script now
 has for itself. After `git pull`, run `./assistant.sh install --only programs` once: the model server is now llama.cpp's own
-program, not its Python version. Weights you already have are used as they are.
+program, not its Python version. The default model is now Muse Glimmer. To keep using the Qwen3-Coder weights you already have,
+run `./assistant.sh install --model coder30b --only programs` instead.
 
 ## 9. What has and has not been tested
 

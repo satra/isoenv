@@ -21,7 +21,7 @@ case "$cmd" in
   bundle)      to bundle.sh pack "$@" ;;
   *) cat >&2 <<'T'
 isoenv is now separate scripts; install only the parts you need:
-  ./assistant.sh install [--model glimmer]   coding assistant (aider, opencode) and its model
+  ./assistant.sh install [--model coder30b]  coding assistant (aider, opencode) and its model
   ./ml.sh install [--with-fork]              scikit-learn, skrub, pydra-ml (--with-fork: the maedbhk fork too)
   ./clef.sh install                          the Clef decision model
 Each has its own doctor command. See README.md.
