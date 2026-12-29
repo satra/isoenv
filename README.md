@@ -16,61 +16,104 @@ about the assistant and what all the scripts share.
 
 ## Step by step: opencode in a terminal, with no network
 
-This sets up the assistant in an Apptainer container and opens opencode on your project. Section 5 explains what the container
-can and cannot see.
-
-**1. Get isoenv**, on a disk with about 25 GB free (add 15 GB for `ml.sh`, 30 GB for `clef.sh`):
+First, for both ways below, **get isoenv** on a disk with about 25 GB free (add 15 GB for `ml.sh`, 30 GB for `clef.sh`):
 
 ```bash
 git clone https://github.com/satra/isoenv.git
 cd isoenv
 ```
 
-**2. Check that Apptainer is there.** On many clusters it is a module, and only works inside a job:
-
-```bash
-apptainer --version || module load apptainer
-```
-
-**3. Optional: give a Hugging Face token.** No model here needs one. It helps on shared networks, where Hugging Face may slow
-down or block downloads without a login. Make a read-only token at <https://huggingface.co/settings/tokens>, then type:
+**Optional: give a Hugging Face token.** No model here needs one. It helps on shared networks, where Hugging Face may slow down
+or block downloads without a login. Make a read-only token at <https://huggingface.co/settings/tokens>, then type:
 
 ```bash
 read -rs HF_TOKEN && export HF_TOKEN      # paste the token and press Enter; it is not shown or kept in the shell history
 ```
 
-An earlier `hf auth login` is not used. The container gives the token to `install` only, never to the assistant.
+An earlier `hf auth login` is not used. Only `install` uses the token; run `unset HF_TOKEN` after installing.
 
-**4. Install, while online.** Each command asks before it uses the network:
+Then choose:
+- **A.** You are already inside an isolated environment, such as a container, a virtual machine or a machine you disconnect.
+- **B.** You are on an ordinary machine or cluster, and want isoenv to make the isolated environment with Apptainer.
+
+### A. Already inside an isolated environment (no Apptainer)
+
+The environment needs x86-64 Linux with glibc 2.38 or newer (such as Ubuntu 24.04), `git`, `curl`, and access to the NVIDIA GPU.
+If it is itself a container, the GPU has to be passed in when it is started, e.g. `docker run --gpus all` or `apptainer shell --nv`.
+
+**1. Install, while the environment has a network.** Each command asks before it uses it:
 
 ```bash
-./container.sh assistant.sh install                   # the assistant and Muse Glimmer
-TORCH_BACKEND=cu128 ./container.sh ml.sh install      # optional: machine learning tools
-TORCH_BACKEND=cu128 ./container.sh clef.sh install    # optional: Clef
-unset HF_TOKEN
+./assistant.sh install          # the assistant and Muse Glimmer
+./ml.sh install                 # optional: machine learning tools
+./clef.sh install               # optional: Clef
 ```
 
-This step needs no GPU. `TORCH_BACKEND` names the CUDA version for PyTorch; without it, an install on a machine with no GPU gets
-a PyTorch that cannot use one. In a batch job, set `ISOENV_ACCEPT_ONLINE=1`, as nobody can answer the question.
+If it never has a network, install on another machine and copy everything over as in section 6.
 
-**5. Check, on the GPU machine.** From here on the container has no network. Every line should say `[ok]`:
+**2. Turn the network off and check.** Every line should say `[ok]`:
+
+```bash
+./assistant.sh doctor --require-offline --smoke
+```
+
+**3. Open opencode on your project:**
+
+```bash
+./assistant.sh opencode --dir /path/to/project
+```
+
+**4. When you are done**, free the GPU. The model keeps running after you leave opencode, so that it opens faster next time:
+
+```bash
+./assistant.sh stop
+```
+
+Here isoenv does not isolate anything itself: opencode can reach whatever the environment can.
+
+### B. With Apptainer
+
+isoenv starts a container with no network that sees only isoenv and your project. Section 5 has the details.
+
+**1. Check that Apptainer is there.** On many clusters it is a module, and only works inside a job:
+
+```bash
+apptainer --version || module load apptainer
+```
+
+**2. Install, while online.** Each command asks before it uses the network:
+
+```bash
+./container.sh assistant.sh install      # the assistant and Muse Glimmer
+./container.sh ml.sh install             # optional: machine learning tools
+./container.sh clef.sh install           # optional: Clef
+```
+
+**3. Check, on the GPU machine.** From here on the container has no network. Every line should say `[ok]`:
 
 ```bash
 ./container.sh check
 ./container.sh assistant.sh doctor --require-offline --smoke
 ```
 
-**6. Open opencode on your project**, in the same terminal:
+**4. Open opencode on your project:**
 
 ```bash
 ./container.sh assistant.sh opencode --dir /path/to/project
 ```
 
-The model loads first, then opencode fills the terminal. Type what you want in plain English and press Enter. opencode edits files
-directly and asks before it runs a command. Type `/exit` to leave; this also stops the model and frees the GPU. Then look at what
-changed with `git diff`, and commit what you want to keep: opencode does not commit, and its session history is not kept.
+Leaving opencode also stops the model and frees the GPU.
 
-On a cluster, do steps 5 and 6 in an interactive GPU job. "On a Slurm cluster" in section 5 has the commands for MIT ORCD.
+On a cluster, do steps 3 and 4 in an interactive GPU job. "On a Slurm cluster" in section 5 has the commands for MIT ORCD.
+
+### Good to know for both
+
+- The model loads first, then opencode fills the terminal. Type what you want in plain English and press Enter. opencode edits
+  files directly and asks before it runs a command. Type `/exit` to leave.
+- opencode does not commit. Look at what changed with `git diff`, and commit what you want to keep.
+- Installing needs no GPU, but on a machine without one, put `TORCH_BACKEND=cu128` in front of the `ml.sh` and `clef.sh` installs.
+  Otherwise they get a PyTorch that cannot use a GPU.
+- In a batch job, set `ISOENV_ACCEPT_ONLINE=1` for the install, as nobody can answer the question.
 
 ## 1. Get it
 
