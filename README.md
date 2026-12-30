@@ -415,6 +415,10 @@ Tested on MIT ORCD on December 29, 2026, on an NVIDIA A100 (80 GB) with the netw
 Also tested there, in an Ubuntu 22.04 container: compiling llama.cpp as described under "Older Linux", then Muse Glimmer through
 opencode with the network off.
 
+Tested on December 30, 2026, in the same Ubuntu 22.04 container, with the network off: a picture read through opencode and aider;
+`LLM_CTX=max`, which gave 1M tokens on the empty A100 and 331K with about 22 GB free; there, a prompt of over 100,000 tokens with
+a large picture; and statsmodels in the `ml.sh` environment.
+
 Not tested: a GPU with 24 GB, Qwen3-Coder, the vLLM backend, the full Clef model, installing with
 `HF_TOKEN` set, and aider's interactive terminal use with a real model. Run each `doctor` first; it checks most of this.
 
