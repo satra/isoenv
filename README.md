@@ -6,7 +6,7 @@ with the network off. It comes in separate parts; install only the ones you want
 | Script | What it gives you | Needs |
 |---|---|---|
 | `./assistant.sh` | A coding assistant: an open model on your GPU, used through **aider** or **opencode** | NVIDIA GPU, 24 GB (16 GB for the smallest model); about 25 GB of disk |
-| `./ml.sh` | Python environments for tabular machine learning: scikit-learn, skrub, pydra-ml, TabICLv2 | about 15 GB of disk; a GPU helps |
+| `./ml.sh` | Python environments for tabular machine learning: scikit-learn, skrub, statsmodels, pydra-ml, TabICLv2 | about 15 GB of disk; a GPU helps |
 | `./clef.sh` | **Clef**, a model that answers multiple-choice questions with probabilities | NVIDIA GPU; about 30 GB of disk |
 | `./container.sh` | Runs any of these in an **Apptainer** container with no network, where only the folders you name are visible (section 5) | Apptainer; 260 MB of disk |
 | `./bundle.sh` | Packs whatever you installed for a machine that never goes online | |
@@ -177,12 +177,32 @@ Every line should say `[ok]`. `--smoke` asks the model one question.
 
 | `--model` | Model | File | GPU memory (estimate) | Context |
 |---|---|---|---|---|
-| `glimmer` (default) | Meta Muse Glimmer 1.5 30B, 4-bit | 16 GB | 17 GB, measured | 128K tokens |
+| `glimmer` (default) | Meta Muse Glimmer 1.5 30B, 4-bit | 18 GB | 19 GB, measured | 128K tokens; up to 1M (below) |
 | `coder30b` | Qwen3-Coder 30B, 4-bit | 19 GB | 22 GB | 32K tokens |
 | `coder30b-lite` | the same, 3-bit | 14 GB | 16 GB | 32K tokens |
 
 The model you install last is the one used from then on. To switch between installed models, stop the server and run
 `install --model <name> --only weights` again (nothing is downloaded twice), or set `LLM_PROFILE=<name>` for one command.
+
+**Images.** Muse Glimmer reads images; Qwen3-Coder does not. In opencode, name the file with `@`, such as `@plots/roc.png`, or
+drag it into the terminal. In aider, use `/add plots/roc.png`. If you installed Muse Glimmer before this was added, run
+`./assistant.sh install --only weights` online, which fetches the missing 1.7 GB file, then `./assistant.sh stop`.
+
+**More context.** `LLM_CTX` sets how much the model can keep in view. `max` takes all the GPU memory that is free, leaving 1 GB:
+
+```bash
+./assistant.sh stop                                   # if the model is already running
+LLM_CTX=max ./assistant.sh opencode --dir /path/to/project
+```
+
+A size works too, such as `LLM_CTX=256K`. The context in use is printed at the start. Muse Glimmer, with images, measured:
+
+| Context | 128K (default) | 256K | 512K | 1M (its limit) |
+|---|---|---|---|---|
+| GPU memory | 19 GB | 20 GB | 24 GB | 31 GB |
+
+With `max`, stop the assistant before using the GPU for `ml.sh` or `clef.sh`. A long conversation also takes longer to read: about
+1,500 tokens per second on an A100.
 
 **Muse Glimmer** thinks before it answers, so it is slower per answer. `LLM_REASONING` sets how much: `low`, `medium`,
 `high` (the default here) or `xhigh`. Meta publishes three kinds of weights, and isoenv uses the first:
@@ -344,6 +364,7 @@ Set these as environment variables, e.g. `LLM_REASONING=xhigh ./assistant.sh aid
 | `ISOENV_ACCEPT_ONLINE` | not set | `1` accepts an internet connection in advance (section 2) |
 | `HF_TOKEN` | not set | Hugging Face token, used by `install` only. No model here needs one; it avoids limits on downloads without a login |
 | `LLM_PROFILE` | the model installed last | which model to use for this command |
+| `LLM_CTX` | the model's default | context length: tokens (`262144`, `256K`) or `max`, all that fits on the GPU (section 3) |
 | `LLM_REASONING` | `high` | how much Muse Glimmer thinks: `low`, `medium`, `high`, `xhigh` |
 | `LLM_PORT`, `CLEF_PORT` | `8080`, `8090` | local ports; the next free one is used if taken |
 | `LLAMA_CPP_TAG`, `LLAMA_CPP_CUDA` | `b13660`, `12.8` | llama.cpp release and its CUDA version |
@@ -393,6 +414,10 @@ Tested on MIT ORCD on December 29, 2026, on an NVIDIA A100 (80 GB) with the netw
 
 Also tested there, in an Ubuntu 22.04 container: compiling llama.cpp as described under "Older Linux", then Muse Glimmer through
 opencode with the network off.
+
+Tested on December 30, 2026, in the same Ubuntu 22.04 container, with the network off: a picture read through opencode and aider;
+`LLM_CTX=max`, which gave 1M tokens on the empty A100 and 331K with about 22 GB free; there, a prompt of over 100,000 tokens with
+a large picture; and statsmodels in the `ml.sh` environment.
 
 Not tested: a GPU with 24 GB, Qwen3-Coder, the vLLM backend, the full Clef model, installing with
 `HF_TOKEN` set, and aider's interactive terminal use with a real model. Run each `doctor` first; it checks most of this.

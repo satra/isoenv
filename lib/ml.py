@@ -40,7 +40,7 @@ TABPFN_REPO = "Prior-Labs/tabpfn_2_5"  # downloads anonymously; we load by expli
 TABPFN_FILES = ["tabpfn-v2.5-classifier-v2.5_default.ckpt", "tabpfn-v2.5-regressor-v2.5_default.ckpt"]
 
 PACKAGES = [
-    "numpy", "pandas", "scikit-learn", "imbalanced-learn", "skrub", "shap", "seaborn",
+    "numpy", "pandas", "scikit-learn", "imbalanced-learn", "skrub", "statsmodels", "shap", "seaborn",
     "pytest", "ipykernel", "jupytext", "torch", "tabicl>=2.0",
 ]
 # TabPFN and MedPFN (which needs exactly this TabPFN) hold other packages back: this TabPFN does not
@@ -216,7 +216,7 @@ def cmd_doctor(a) -> None:
             rep.row(f"environment {name}", False)
             continue
         rep.python(f"environment {name}", name, imports + ", tabpfn, medpfn" * has_tabpfn(name) +
-                   ", imblearn, skrub, tabicl, pydra_ext, jupytext, sklearn; print('scikit-learn', "
+                   ", imblearn, skrub, statsmodels.api, tabicl, pydra_ext, jupytext, sklearn; print('scikit-learn', "
                    "sklearn.__version__, 'skrub', skrub.__version__)")
         if a.smoke:
             rep.python(f"TabICLv2 fit and predict in {name}", name,

@@ -10,15 +10,18 @@ It needs nothing from ml.sh or clef.sh.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
 import urllib.request
+import zlib
 from pathlib import Path
 
 from common import (APPS, CACHE, CODE, ENVS, LOCKS, MODELS, ROOT, RUN, WORK, Report, api_key, base_env,
@@ -42,12 +45,15 @@ MODELS_AVAILABLE = {
     # 52 layers keep the whole context, so 128K tokens take under 2 GB.
     "glimmer": dict(repo="meta-models/Muse-Glimmer-1.5-30B-GGUF",
                     revision="916bf4e6737f6e99751310a7d4c569f21da516aa",
-                    file="Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf", ctx=131072, max_output=32768, gpu_gb=20,
+                    file="Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+                    images="mmproj-Muse-Glimmer-1.5-30B-INT4.gguf",  # the part that reads images
+                    ctx=131072, max_output=32768, gpu_gb=20,
                     server=[], reasoning=True,
                     sampling={"temperature": 1.0, "top_p": 0.95, "top_k": 64},  # from the model card
-                    about="Meta Muse Glimmer 1.5 30B, 4-bit, 16 GB file; thinks before it answers"),
+                    about="Meta Muse Glimmer 1.5 30B, 4-bit, 18 GB of files; reads images, thinks before it answers"),
 }
 CHOICE = MODELS / "llm" / "default-model"  # written by install, read by every later command
+CTX = os.environ.get("LLM_CTX")  # context length: a number of tokens, such as 262144 or 256K, or "max"
 REASONING = os.environ.get("LLM_REASONING", "high")  # glimmer only: low, medium, high or xhigh
 
 # vLLM instead of llama.cpp: LLM_BACKEND=vllm (Qwen3-Coder only)
@@ -97,6 +103,12 @@ def weights() -> Path:
             sys.exit("LLM_BACKEND=vllm serves Qwen3-Coder only; use the default backend for glimmer")
         return MODELS / "vllm-coder"
     return MODELS / "llm" / model()["file"]
+
+
+def images_file() -> Path | None:
+    """The file that lets the model read images, if this model has one and it is installed."""
+    f = MODELS / "llm" / model().get("images", "-")
+    return f if LLM_BACKEND != "vllm" and f.exists() else None
 
 
 def weights_ready() -> bool:
@@ -226,7 +238,7 @@ def cmd_install(a) -> None:
             hf_get(VLLM_REPO, local_dir=MODELS / "vllm-coder")
         else:
             say(f"{model_name()}: {m['about']}")
-            hf_get(m["repo"], [m["file"]], MODELS / "llm", revision=m.get("revision"))
+            hf_get(m["repo"], [m["file"]] + [m["images"]] * ("images" in m), MODELS / "llm", revision=m.get("revision"))
     if a.model or "weights" in want:
         CHOICE.parent.mkdir(parents=True, exist_ok=True)
         CHOICE.write_text(model_name() + "\n")
@@ -274,9 +286,33 @@ def healthy() -> bool:
         return False
 
 
-def server_command(p: int, ctx: int | None, gpu_layers: int) -> list:
+def context_size(text: str) -> int | str:
+    """262144, 256K, 1M or max."""
+    t = text.strip().lower()
+    if t == "max":
+        return t
+    m = re.fullmatch(r"(\d+)([km]?)", t)
+    if not m or int(m[1]) == 0:
+        raise argparse.ArgumentTypeError(f"context length '{text}': give a number of tokens, such as 262144 or 256K, or max")
+    return int(m[1]) * {"": 1, "k": 1024, "m": 1024 * 1024}[m[2]]
+
+
+def server_facts() -> tuple[int, bool]:
+    """(context length, reads images) of the running server; the model's defaults if it does not say."""
+    try:
+        req = urllib.request.Request(api().removesuffix("/v1") + "/props", headers={"Authorization": f"Bearer {api_key()}"})
+        with _OPENER.open(req, timeout=10) as r:
+            d = json.load(r)
+        return int(d["default_generation_settings"]["n_ctx"]), bool(d.get("modalities", {}).get("vision"))
+    except Exception:
+        return model()["ctx"], False
+
+
+def server_command(p: int, ctx: int | str | None, gpu_layers: int) -> list:
     m = model()
     if LLM_BACKEND == "vllm":
+        if ctx == "max":
+            sys.exit("LLM_CTX=max works with llama.cpp only; give vLLM a number")
         return [ENVS / "vllm" / "bin" / "vllm", "serve", weights(), "--served-model-name", "local-coder",
                 "--host", "127.0.0.1", "--port", p, "--max-model-len", ctx or m["ctx"],
                 "--gpu-memory-utilization", VLLM_GPU_UTIL, "--kv-cache-dtype", VLLM_KV_DTYPE,
@@ -285,21 +321,34 @@ def server_command(p: int, ctx: int | None, gpu_layers: int) -> list:
     s = m["sampling"]
     cmd = [LLAMA_SERVER, "--model", weights(), "--alias", "local-coder", "--offline",
            "--host", "127.0.0.1", "--port", p, "--api-key-file", RUN / "api_key",
-           "--ctx-size", ctx or m["ctx"], "--n-gpu-layers", "all" if gpu_layers < 0 else gpu_layers,
-           "--fit", "off",  # do not quietly shrink the context or move layers to the CPU
+           "--n-gpu-layers", "all" if gpu_layers < 0 else gpu_layers,
            "--flash-attn", "on", "--jinja", "--no-ui",
            "--temp", s["temperature"], "--top-p", s["top_p"], "--top-k", s["top_k"], *m["server"]]
+    if ctx == "max":  # the longest context that fits in the free GPU memory, leaving 1 GB
+        cmd += ["--fit", "on", "--fit-target", 1024, "--fit-ctx", 32768]
+    else:  # do not quietly shrink the context or move layers to the CPU
+        cmd += ["--ctx-size", ctx or m["ctx"], "--fit", "off"]
+    if images_file():
+        cmd += ["--mmproj", images_file()]
     if m.get("reasoning"):
         cmd += ["--reasoning-effort", REASONING]
     return cmd
 
 
-def serve(ctx: int | None = None, gpu_layers: int = -1, foreground: bool = False) -> None:
-    running = RUN / "llm.model"
+def serve(ctx: int | str | None = None, gpu_layers: int = -1, foreground: bool = False) -> None:
+    running, asked = RUN / "llm.model", RUN / "llm.ctx"
+    if ctx is None and CTX:
+        try:
+            ctx = context_size(CTX)
+        except argparse.ArgumentTypeError as e:
+            sys.exit(f"LLM_CTX: {e}")
     if healthy():
         if running.exists() and running.read_text().strip() != model_name():
             sys.exit(f"the server is running {running.read_text().strip()}, not {model_name()}; "
                      "run ./assistant.sh stop first")
+        if ctx and (asked.read_text().strip() if asked.exists() else "") != str(ctx):
+            sys.exit(f"the server is already running with a context of {server_facts()[0]:,} tokens; "
+                     "run ./assistant.sh stop first to change it")
         say(f"server already up at {api()}")
         return
     if server_running("llm"):
@@ -315,13 +364,16 @@ def serve(ctx: int | None = None, gpu_layers: int = -1, foreground: bool = False
     p = choose_port("llm")
     (RUN / "llm.port").write_text(f"{p}\n")  # the assistants and doctor read it via port()
     running.write_text(model_name() + "\n")
+    asked.write_text(f"{ctx or model()['ctx']}\n")
     cmd = server_command(p, ctx, gpu_layers)
     if foreground:
         (RUN / "llm.pid").write_text(str(os.getpid()))
         os.execvpe(str(cmd[0]), [str(c) for c in cmd], env)
     start_background("llm", cmd, env, healthy, 600, f"{model_name()} ({weights().name})",
-                     "If it mentions memory, try a smaller --ctx, or another model (coder30b-lite is the smallest).")
+                     "If it mentions memory, try a smaller context (LLM_CTX), or another model (coder30b-lite is the smallest).")
+    n, images = server_facts()
     say(f"coding model at {api()} (model name 'local-coder', key in run/api_key)")
+    say(f"context: {n:,} tokens; images: {'yes' if images else 'no'}")
 
 
 def stop() -> None:
@@ -384,9 +436,10 @@ def write_aider_config() -> Path:
     """aider settings live in run/ and are passed explicitly, so any project folder works."""
     RUN.mkdir(exist_ok=True)
     m = model()
+    ctx, images = server_facts()
     meta, settings, conf = RUN / "aider.model.metadata.json", RUN / "aider.model.settings.yml", RUN / "aider.conf.yml"
     meta.write_text(json.dumps({"openai/local-coder": {
-        "max_input_tokens": m["ctx"], "max_output_tokens": m["max_output"], "input_cost_per_token": 0,
+        "max_input_tokens": ctx, "supports_vision": images, "max_output_tokens": m["max_output"], "input_cost_per_token": 0,
         "output_cost_per_token": 0, "litellm_provider": "openai", "mode": "chat"}}, indent=2))
     # top_k is set on the server: the OpenAI client library aider uses rejects it
     settings.write_text(
@@ -406,8 +459,8 @@ def cmd_aider(a) -> None:
     if not aider.exists():
         sys.exit("aider is not installed; run ./assistant.sh install --only programs")
     cwd = pick_project(a.dir)
-    conf = write_aider_config()
     serve()
+    conf = write_aider_config()
     say(f"aider in {cwd}")
     os.chdir(cwd)
     os.execvpe(str(aider), ["aider", "--config", str(conf), "--model", "openai/local-coder", *a.extra], agent_env())
@@ -424,6 +477,7 @@ def opencode_env() -> dict:
 def write_opencode_config() -> None:
     """opencode sees one provider, the local server, and has its web tools switched off."""
     m = model()
+    ctx, images = server_facts()
     name = "isoenv"
     RUN.mkdir(exist_ok=True)
     (RUN / "opencode.json").write_text(json.dumps({
@@ -438,7 +492,9 @@ def write_opencode_config() -> None:
             "options": {"baseURL": api(), "apiKey": "{env:OPENAI_API_KEY}"},
             "models": {"local-coder": {
                 "name": model_name(), "tool_call": True, "reasoning": bool(m.get("reasoning")),
-                "limit": {"context": m["ctx"], "output": m["max_output"]}}}}},
+                "attachment": images,
+                "modalities": {"input": ["text"] + ["image"] * images, "output": ["text"]},
+                "limit": {"context": ctx, "output": m["max_output"]}}}}},
     }, indent=2))
 
 
@@ -461,11 +517,41 @@ def cmd_opencode(a) -> None:
 
 
 # ---- doctor ------------------------------------------------------------------------------------
+def ask(content) -> str:
+    req = urllib.request.Request(f"{api()}/chat/completions", json.dumps({
+        "model": "local-coder", "max_tokens": 2048, "reasoning_effort": "low",
+        "messages": [{"role": "user", "content": content}]}).encode(),
+        {"Content-Type": "application/json", "Authorization": f"Bearer {api_key()}"})
+    return json.load(_OPENER.open(req, timeout=300))["choices"][0]["message"]["content"].strip()
+
+
+def red_png(size: int = 224) -> bytes:
+    """A plain red picture, made here so that the check needs no file or image library."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = (b"\0" + b"\xff\0\0" * size) * size
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def smoke_questions(images: bool) -> list:
+    """(what is checked, question, whether the answer is right)"""
+    out = [("the model answers", "Reply with the single word OK.", bool)]
+    if images:
+        url = "data:image/png;base64," + base64.b64encode(red_png()).decode()
+        out.append(("the model reads images", [
+            {"type": "text", "text": "What color is this picture? Reply with one word."},
+            {"type": "image_url", "image_url": {"url": url}}], lambda t: "red" in t.lower()))
+    return out
+
+
 def cmd_doctor(a) -> None:
     rep = Report()
     rep.row("GPU", *gpu_info())
     rep.network(a.require_offline)
     rep.row(f"weights of {model_name()}", weights_ready())
+    if "images" in model() and LLM_BACKEND != "vllm" and not images_file():
+        print("  [..] image input: not installed (run ./assistant.sh install --only weights)")
     if LLM_BACKEND == "vllm":
         rep.row("vLLM", Path(py("vllm")).exists())
     elif LLAMA_SERVER.exists():
@@ -478,15 +564,12 @@ def cmd_doctor(a) -> None:
         was_up = healthy()
         if not was_up:
             serve()
-        req = urllib.request.Request(f"{api()}/chat/completions", json.dumps({
-            "model": "local-coder", "max_tokens": 2048, "reasoning_effort": "low",
-            "messages": [{"role": "user", "content": "Reply with the single word OK."}]}).encode(),
-            {"Content-Type": "application/json", "Authorization": f"Bearer {api_key()}"})
-        try:
-            txt = json.load(_OPENER.open(req, timeout=300))["choices"][0]["message"]["content"]
-            rep.row("the model answers", bool(txt.strip()), repr(txt.strip()[:80]))
-        except Exception as e:
-            rep.row("the model answers", False, str(e))
+        for row, content, good in smoke_questions(server_facts()[1]):
+            try:
+                txt = ask(content)
+                rep.row(row, good(txt), repr(txt[:80]))
+            except Exception as e:
+                rep.row(row, False, str(e))
         if not was_up:
             stop()
     sys.exit(0 if rep.ok else 1)
@@ -504,7 +587,8 @@ def main() -> None:
     i.add_argument("--offline", action="store_true", help="rebuild from cache/ only (after unpacking a bundle)")
     i.set_defaults(fn=cmd_install)
     s = sp.add_parser("serve", help="start the model server on 127.0.0.1 (OpenAI-compatible)")
-    s.add_argument("--ctx", type=int, help="context length in tokens")
+    s.add_argument("--ctx", type=context_size, help="context length in tokens, such as 256K, or max: all that fits "
+                   "(LLM_CTX does the same for every command)")
     s.add_argument("--gpu-layers", type=int, default=-1, help="fewer layers on the GPU, the rest on the CPU")
     s.add_argument("--foreground", action="store_true")
     s.set_defaults(fn=lambda a: serve(a.ctx, a.gpu_layers, a.foreground))
