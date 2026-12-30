@@ -1,6 +1,6 @@
 """assistant.sh: a coding assistant that runs on this machine (standard library only).
 
-  ./assistant.sh install [--model glimmer]   online, once: programs and model weights
+  ./assistant.sh install [--model coder30b]  online, once: programs and model weights
   ./assistant.sh aider                       terminal assistant that edits files and commits each change
   ./assistant.sh opencode [--web]            agent with a full-screen terminal interface, or in a browser
   ./assistant.sh serve | stop | doctor       the model server on its own, and a check of the setup
@@ -47,12 +47,12 @@ MODELS_AVAILABLE = {
                     sampling={"temperature": 1.0, "top_p": 0.95, "top_k": 64},  # from the model card
                     about="Meta Muse Glimmer 1.5 30B, 4-bit, 16 GB file; thinks before it answers"),
 }
-DEFAULT_MODEL = "coder30b"
 CHOICE = MODELS / "llm" / "default-model"  # written by install, read by every later command
 REASONING = os.environ.get("LLM_REASONING", "high")  # glimmer only: low, medium, high or xhigh
 
 # vLLM instead of llama.cpp: LLM_BACKEND=vllm (Qwen3-Coder only)
 LLM_BACKEND = os.environ.get("LLM_BACKEND", "llamacpp")
+DEFAULT_MODEL = "coder30b" if LLM_BACKEND == "vllm" else "glimmer"
 VLLM_REPO = os.environ.get("VLLM_REPO", "cyankiwi/Qwen3-Coder-30B-A3B-Instruct-AWQ-4bit")
 VLLM_GPU_UTIL = os.environ.get("VLLM_GPU_UTIL", "0.90")  # fraction of VRAM vLLM reserves
 VLLM_KV_DTYPE = os.environ.get("VLLM_KV_DTYPE", "auto")  # "fp8" saves VRAM; check your GPU supports it

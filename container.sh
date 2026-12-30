@@ -2,7 +2,7 @@
 # Run any isoenv command inside an Apptainer container that has no network and sees only the folders you
 # give it. Works on any Linux machine with Apptainer, and inside a Slurm job.
 #
-#   ./container.sh assistant.sh install --model glimmer     online: the one kind of command with a network
+#   ./container.sh assistant.sh install                     online: the one kind of command with a network
 #   ./container.sh check                                    show what the container can and cannot reach
 #   ./container.sh assistant.sh doctor --smoke              ask the model one question
 #   ./container.sh assistant.sh opencode                    work on the project in workspace/

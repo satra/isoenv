@@ -14,6 +14,109 @@ with the network off. It comes in separate parts; install only the ones you want
 `ml.sh` and `clef.sh` are described in [docs/machine-learning.md](docs/machine-learning.md). The rest of this page is
 about the assistant and what all the scripts share.
 
+## Step by step: opencode in a terminal, with no network
+
+First, for both ways below, **get isoenv** on a disk with about 25 GB free (add 15 GB for `ml.sh`, 30 GB for `clef.sh`):
+
+```bash
+git clone https://github.com/satra/isoenv.git
+cd isoenv
+```
+
+**Optional: give a Hugging Face token.** No model here needs one. It helps on shared networks, where Hugging Face may slow down
+or block downloads without a login. Make a read-only token at <https://huggingface.co/settings/tokens>, then type:
+
+```bash
+read -rs HF_TOKEN && export HF_TOKEN      # paste the token and press Enter; it is not shown or kept in the shell history
+```
+
+An earlier `hf auth login` is not used. Only `install` uses the token; run `unset HF_TOKEN` after installing.
+
+Then choose:
+- **A.** You are already inside an isolated environment, such as a container, a virtual machine or a machine you disconnect.
+- **B.** You are on an ordinary machine or cluster, and want isoenv to make the isolated environment with Apptainer.
+
+### A. Already inside an isolated environment (no Apptainer)
+
+The environment needs x86-64 Linux with glibc 2.38 or newer (such as Ubuntu 24.04), `git`, `curl`, and access to the NVIDIA GPU.
+If it is itself a container, the GPU has to be passed in when it is started, e.g. `docker run --gpus all` or `apptainer shell --nv`.
+
+**1. Install, while the environment has a network.** Each command asks before it uses it:
+
+```bash
+./assistant.sh install          # the assistant and Muse Glimmer
+./ml.sh install                 # optional: machine learning tools
+./clef.sh install               # optional: Clef
+```
+
+If it never has a network, install on another machine and copy everything over as in section 6.
+
+**2. Turn the network off and check.** Every line should say `[ok]`:
+
+```bash
+./assistant.sh doctor --require-offline --smoke
+```
+
+**3. Open opencode on your project:**
+
+```bash
+./assistant.sh opencode --dir /path/to/project
+```
+
+**4. When you are done**, free the GPU. The model keeps running after you leave opencode, so that it opens faster next time:
+
+```bash
+./assistant.sh stop
+```
+
+Here isoenv does not isolate anything itself: opencode can reach whatever the environment can.
+
+### B. With Apptainer
+
+isoenv starts a container with no network that sees only isoenv and your project. Section 5 has the details.
+
+**1. Check that Apptainer is there.** On many clusters it is a module, and only works inside a job:
+
+```bash
+apptainer --version || module load apptainer
+```
+
+**2. Install, while online.** Each command asks before it uses the network:
+
+```bash
+./container.sh assistant.sh install      # the assistant and Muse Glimmer
+./container.sh ml.sh install             # optional: machine learning tools
+./container.sh clef.sh install           # optional: Clef
+```
+
+**3. Check, on the GPU machine.** From here on the container has no network. Every line should say `[ok]`:
+
+```bash
+./container.sh check
+./container.sh assistant.sh doctor --require-offline --smoke
+```
+
+**4. Open opencode on your project:**
+
+```bash
+./container.sh assistant.sh opencode --dir /path/to/project
+```
+
+Leaving opencode also stops the model and frees the GPU.
+
+On a cluster, do steps 3 and 4 in an interactive GPU job. "On a Slurm cluster" in section 5 has the commands for MIT ORCD.
+
+### Good to know for both
+
+- The model loads first, then opencode fills the terminal. Type what you want in plain English and press Enter. opencode edits
+  files directly and asks before it runs a command. Type `/exit` to leave.
+- opencode does not commit. Look at what changed with `git diff`, and commit what you want to keep.
+- **To use aider instead**, write `aider` where the commands say `opencode`; `install` sets up both, with the same model. aider
+  saves each change as a git commit, so you can undo it with `git revert`. It also leaves with `/exit`. Section 4 compares the two.
+- Installing needs no GPU, but on a machine without one, put `TORCH_BACKEND=cu128` in front of the `ml.sh` and `clef.sh` installs.
+  Otherwise they get a PyTorch that cannot use a GPU.
+- In a batch job, set `ISOENV_ACCEPT_ONLINE=1` for the install, as nobody can answer the question.
+
 ## 1. Get it
 
 ```bash
@@ -57,8 +160,8 @@ code. It cannot cover programs started outside these scripts, such as a Jupyter 
 On the GPU machine, while online:
 
 ```bash
-./assistant.sh install                     # Qwen3-Coder, the default model
-./assistant.sh install --model glimmer     # or Muse Glimmer 1.5
+./assistant.sh install                      # Muse Glimmer 1.5, the default model
+./assistant.sh install --model coder30b     # or Qwen3-Coder
 ```
 
 This downloads llama.cpp (the program that runs the model), aider, opencode and the model. Then disconnect and check:
@@ -73,9 +176,9 @@ Every line should say `[ok]`. `--smoke` asks the model one question.
 
 | `--model` | Model | File | GPU memory (estimate) | Context |
 |---|---|---|---|---|
-| `coder30b` (default) | Qwen3-Coder 30B, 4-bit | 19 GB | 22 GB | 32K tokens |
+| `glimmer` (default) | Meta Muse Glimmer 1.5 30B, 4-bit | 16 GB | 17 GB, measured | 128K tokens |
+| `coder30b` | Qwen3-Coder 30B, 4-bit | 19 GB | 22 GB | 32K tokens |
 | `coder30b-lite` | the same, 3-bit | 14 GB | 16 GB | 32K tokens |
-| `glimmer` | Meta Muse Glimmer 1.5 30B, 4-bit | 16 GB | 20 GB | 128K tokens |
 
 The model you install last is the one used from then on. To switch between installed models, stop the server and run
 `install --model <name> --only weights` again (nothing is downloaded twice), or set `LLM_PROFILE=<name>` for one command.
@@ -129,7 +232,7 @@ run code in those environments.
 [Apptainer](https://apptainer.org/docs/admin/main/installation.html), but no administrator rights.
 
 ```bash
-./container.sh assistant.sh install --model glimmer      # once, online; asks first
+./container.sh assistant.sh install                      # once, online; asks first
 ./container.sh check                                     # shows what the container can and cannot reach
 ./container.sh assistant.sh doctor --require-offline --smoke
 ./container.sh assistant.sh opencode                     # work in workspace/
@@ -180,10 +283,11 @@ question, has opencode write a small program and runs it, and reports speed and 
 `isoenv-glimmer-<job>.out` is `PASSED` or `FAILED`. Both use ORCD's partitions; `sbatch` options override them, e.g.
 `sbatch -p mit_preemptable --gres=gpu:h100:1 slurm/glimmer-test.sh`.
 
-To work interactively, start a job with a GPU and use the same commands:
+To work interactively, start a job with a GPU, load Apptainer, and use the same commands:
 
 ```bash
 srun --pty -p mit_normal_gpu --gres=gpu:l40s:1 -c 8 --mem=48G -t 2:00:00 bash
+module load apptainer/1.4.2
 ./container.sh assistant.sh opencode --dir /path/to/project
 ```
 
@@ -215,6 +319,7 @@ Set these as environment variables, e.g. `LLM_REASONING=xhigh ./assistant.sh aid
 | Setting | Default | Meaning |
 |---|---|---|
 | `ISOENV_ACCEPT_ONLINE` | not set | `1` accepts an internet connection in advance (section 2) |
+| `HF_TOKEN` | not set | Hugging Face token, used by `install` only. No model here needs one; it avoids limits on downloads without a login |
 | `LLM_PROFILE` | the model installed last | which model to use for this command |
 | `LLM_REASONING` | `high` | how much Muse Glimmer thinks: `low`, `medium`, `high`, `xhigh` |
 | `LLM_PORT`, `CLEF_PORT` | `8080`, `8090` | local ports; the next free one is used if taken |
@@ -234,7 +339,8 @@ version of everything else.
 
 `setup.sh` still accepts its old commands and passes them to the new scripts, except `fetch` and `doctor`, which each script now
 has for itself. After `git pull`, run `./assistant.sh install --only programs` once: the model server is now llama.cpp's own
-program, not its Python version. Weights you already have are used as they are.
+program, not its Python version. The default model is now Muse Glimmer. To keep using the Qwen3-Coder weights you already have,
+run `./assistant.sh install --model coder30b --only programs` instead.
 
 ## 9. What has and has not been tested
 
@@ -253,10 +359,17 @@ Tested on a machine without a GPU, with the network blocked except for `install`
   cannot use image files; and the guard, by starting the container with a network on purpose;
 - packing a bundle, and rebuilding everything from it with no network and no `uv`.
 
-Not tested, because it needs a GPU: Muse Glimmer or Qwen3-Coder answering, the GPU memory figures, compiling
-llama.cpp on older Linux, the vLLM backend, Clef, and the GPU inside the container. The two Slurm jobs have not been run on a
-cluster, and `clef.sh` has not been installed through the container. The Hugging Face downloads were not run in this round either. Run each `doctor` first; it checks
-most of this.
+Tested on MIT ORCD on December 29, 2026, on an NVIDIA A100 (80 GB) with the network off:
+- `slurm/install.sh` and `slurm/glimmer-test.sh`, and installing `ml.sh` and `clef.sh` through the container, with their Hugging Face
+  downloads;
+- Muse Glimmer through opencode and aider, each fixing a bug and adding a function in a small project. It used 17 GB of GPU memory
+  with its full 128K context, loaded in about 50 to 75 seconds, and wrote about 50 tokens per second;
+- opencode's terminal interface, both ways described at the top of this page. For way A, that was a plain Apptainer container in which
+  `./assistant.sh` ran directly;
+- Clef-flash with `decide` and `serve` (about 8 GB of GPU memory), TabICLv2, and a small pydra-ml run on the GPU.
+
+Not tested: a GPU with 24 GB, Qwen3-Coder, compiling llama.cpp on older Linux, the vLLM backend, the full Clef model, installing with
+`HF_TOKEN` set, and aider's interactive terminal use with a real model. Run each `doctor` first; it checks most of this.
 
 ## Folder layout
 

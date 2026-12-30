@@ -69,6 +69,7 @@ def base_env(offline: bool) -> dict:
         DO_NOT_TRACK="1",
         NO_ET="1",  # pydra's version check, which contacts rig.mit.edu
         HF_HUB_DISABLE_TELEMETRY="1",
+        USE_HUB_KERNELS="0",  # transformers would fetch GPU code from Hugging Face when a model loads
         AIDER_ANALYTICS_DISABLE="true",
         AIDER_CHECK_UPDATE="false",
         LITELLM_LOCAL_MODEL_COST_MAP="True",
