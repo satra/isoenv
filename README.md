@@ -38,7 +38,8 @@ Then choose:
 
 ### A. Already inside an isolated environment (no Apptainer)
 
-The environment needs x86-64 Linux with glibc 2.38 or newer (such as Ubuntu 24.04), `git`, `curl`, and access to the NVIDIA GPU.
+The environment needs x86-64 Linux, `git`, `curl`, and access to the NVIDIA GPU. On Linux older than Ubuntu 24.04 (glibc below 2.38;
+`ldd --version` shows yours), follow [Older Linux](#older-linux) in place of the first command in step 1.
 If it is itself a container, the GPU has to be passed in when it is started, e.g. `docker run --gpus all` or `apptainer shell --nv`.
 
 **1. Install, while the environment has a network.** Each command asks before it uses it:
@@ -198,7 +199,26 @@ A larger or newer GPU runs the 4-bit file too.
 ### Older Linux
 
 The ready-made llama.cpp needs glibc 2.38 or newer (Ubuntu 24.04 or later; `ldd --version` shows yours). On an older
-system, `install` compiles it instead, which needs the CUDA toolkit (`nvcc`) and `cmake`.
+system, such as Ubuntu 22.04, `install` compiles it instead, which needs NVIDIA's CUDA compiler (`nvcc`), its libraries, and
+`cmake`. These commands put them in `build-tools/` (about 4 GB), without administrator rights. Run them in the isoenv
+folder, online, on the machine with the GPU:
+
+```bash
+export MAMBA_ROOT_PREFIX=$PWD/cache/mamba
+mkdir -p bin
+curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest | tar -xj -C . bin/micromamba
+bin/micromamba create -y -p $PWD/build-tools -c conda-forge \
+    cuda-version=12.8 cuda-nvcc cuda-nvml-dev cuda-libraries-dev cmake make cxx-compiler
+bin/micromamba run -p $PWD/build-tools env CUDAARCHS=native ./assistant.sh install
+```
+
+- **Keep `build-tools/`, and do not move or rename the isoenv folder.** The compiled llama.cpp loads its CUDA libraries from there;
+  without them it cannot use the GPU. After installing, use `./assistant.sh` as usual, without micromamba.
+- `CUDAARCHS=native` compiles for the GPU in this machine only. Without it, the compiler builds for 13 kinds of GPU, which takes
+  much more time and space.
+- "No space left on device" means `/tmp` is too small: run `mkdir -p cache/tmp && export TMPDIR=$PWD/cache/tmp`, then the last
+  command again.
+- With Apptainer, `./container.sh` avoids all this (section 5).
 
 ## 4. Daily use
 
@@ -312,6 +332,9 @@ mkdir isoenv && tar -xf isoenv-offline.tar -C isoenv && cd isoenv
 The bundle leaves out `workspace/` (your code) and pydra-ml results. It includes `uv` and Python, so the other machine
 needs only its NVIDIA driver. Both machines need x86-64 Linux.
 
+If llama.cpp was compiled (see "Older Linux" in section 3), unpack the bundle at the same path as on the online machine, on the same
+kind of GPU and processor.
+
 ## 7. Settings
 
 Set these as environment variables, e.g. `LLM_REASONING=xhigh ./assistant.sh aider`.
@@ -368,7 +391,10 @@ Tested on MIT ORCD on December 29, 2026, on an NVIDIA A100 (80 GB) with the netw
   `./assistant.sh` ran directly;
 - Clef-flash with `decide` and `serve` (about 8 GB of GPU memory), TabICLv2, and a small pydra-ml run on the GPU.
 
-Not tested: a GPU with 24 GB, Qwen3-Coder, compiling llama.cpp on older Linux, the vLLM backend, the full Clef model, installing with
+Also tested there, in an Ubuntu 22.04 container: compiling llama.cpp as described under "Older Linux", then Muse Glimmer through
+opencode with the network off.
+
+Not tested: a GPU with 24 GB, Qwen3-Coder, the vLLM backend, the full Clef model, installing with
 `HF_TOKEN` set, and aider's interactive terminal use with a real model. Run each `doctor` first; it checks most of this.
 
 ## Folder layout
