@@ -332,8 +332,8 @@ mkdir isoenv && tar -xf isoenv-offline.tar -C isoenv && cd isoenv
 The bundle leaves out `workspace/` (your code) and pydra-ml results. It includes `uv` and Python, so the other machine
 needs only its NVIDIA driver. Both machines need x86-64 Linux.
 
-If llama.cpp was compiled (see "Older Linux" in section 3), unpack the bundle at the same path as on the online machine, on the same
-kind of GPU and processor.
+A bundle does not work for the assistant on Linux older than Ubuntu 24.04: there, `install --offline` has to compile llama.cpp, which
+needs a network. Use `./container.sh` on that machine instead (section 5), or compile there while it is online ("Older Linux" in section 3).
 
 ## 7. Settings
 
