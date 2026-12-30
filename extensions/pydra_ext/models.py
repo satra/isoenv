@@ -35,7 +35,7 @@ def tabpfn_ckpt(kind: str = "classifier") -> str:
     root = Path(os.environ.get("TABPFN_MODEL_CACHE_DIR", "models/tabpfn"))
     p = root / f"tabpfn-v2.5-{kind}-v2.5_default.ckpt"
     if not p.is_file():
-        raise FileNotFoundError(f"{p} missing - run `./setup.sh fetch --only models` while online")
+        raise FileNotFoundError(f"{p} missing - run `./ml.sh install --only models` while online")
     return str(p)
 
 

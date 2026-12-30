@@ -68,10 +68,28 @@ def test_existing_pipeline_kept_and_stratified_noted(tmp_path):
     assert any("stratified" in n for n in notes)
 
 
-def test_text_first_column_stops(tmp_path, capsys):
+def test_splits_and_permutations(tmp_path):
+    p, df = make_csv(tmp_path)
+    out, notes = convert(spec_for(df, permute=[False, True]), p)
+    assert out["stratify"] is False and "n_permutations" not in out
+    assert any("3,000 extra" in n for n in notes)
+    out, notes = convert(spec_for(df, permute=[False, True], n_permutations=20), p)
+    assert not any("extra model fits" in n for n in notes)
+    out, _ = convert(spec_for(df, split_method="stratified_kfold", test_size=None), p)
+    assert "stratify" not in out  # upstream's default keeps class proportions
+
+
+def test_text_first_column(tmp_path):
     p, df = make_csv(tmp_path, text_first=True)
+    out, notes = convert(spec_for(df), p)
+    assert out["clf_info"][0][0][2] == {"numeric_indices": [1, 2], "categorical_indices": [0]}
+    assert not any(n.startswith("STOP") for n in notes)
+
+
+def test_single_text_column_stops(tmp_path, capsys):
+    p, df = make_csv(tmp_path)
     sp = tmp_path / "s.json"
-    sp.write_text(json.dumps(spec_for(df)))
+    sp.write_text(json.dumps(spec_for(df, x_indices=["site"])))
     assert main([str(sp), "-o", str(tmp_path / "o.json"), "--data", str(p)]) == 1
     assert "STOP" in capsys.readouterr().out
 

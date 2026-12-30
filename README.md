@@ -1,342 +1,387 @@
-# isoenv: an offline AI coding assistant for tabular machine learning
+# isoenv: AI coding and machine learning on a machine with no internet
 
-This package sets up, on one Linux machine with a 24 GB NVIDIA GPU:
+isoenv downloads what you need once, while online. After that, everything runs on your own Linux machine
+with the network off. It comes in separate parts; install only the ones you want.
 
-- **A coding assistant that runs on your own machine.** You describe a change in plain
-  English ("add a balanced-accuracy column to the spec generator") and it edits your code. It is
-  an open model (Qwen3-Coder) driven by a terminal tool called **aider**. Your code never leaves
-  the machine.
-- **A machine-learning toolbox** for your experiments: **pydra-ml** (Maedbh King's fork, which runs
-  cross-validated model comparisons from a JSON "spec" file), the tabular foundation models
-  **TabICLv2** and **TabPFN 2.5**, **MedPFN** (which creates realistic synthetic patients/rows to
-  rebalance rare outcomes), **skrub** (cleaning messy tables) and **imbalanced-learn**.
-- **Clef**, a "decision model" that answers multiple-choice questions with probabilities
-  (e.g. "which strategy for a 5 %-positive outcome: SMOTE, class weights, or MedPFN?").
+| Script | What it gives you | Needs |
+|---|---|---|
+| `./assistant.sh` | A coding assistant: an open model on your GPU, used through **aider** or **opencode** | NVIDIA GPU, 24 GB (16 GB for the smallest model); about 25 GB of disk |
+| `./ml.sh` | Python environments for tabular machine learning: scikit-learn, skrub, pydra-ml, TabICLv2 | about 15 GB of disk; a GPU helps |
+| `./clef.sh` | **Clef**, a model that answers multiple-choice questions with probabilities | NVIDIA GPU; about 30 GB of disk |
+| `./container.sh` | Runs any of these in an **Apptainer** container with no network, where only the folders you name are visible (section 5) | Apptainer; 260 MB of disk |
+| `./bundle.sh` | Packs whatever you installed for a machine that never goes online | |
 
-You connect to the internet **once** to download everything. After that you can switch the
-network off: all work happens locally.
+`ml.sh` and `clef.sh` are described in [docs/machine-learning.md](docs/machine-learning.md). The rest of this page is
+about the assistant and what all the scripts share.
 
----
+## Step by step: opencode in a terminal, with no network
 
-## 1. Get the package
-
-Either clone it from GitHub:
+First, for both ways below, **get isoenv** on a disk with about 25 GB free (add 15 GB for `ml.sh`, 30 GB for `clef.sh`):
 
 ```bash
 git clone https://github.com/satra/isoenv.git
 cd isoenv
 ```
 
-or download it as an archive (GitHub: "Code" → "Download ZIP"), unpack it, and `cd` into the folder.
-
-## 2. What the machine needs
-
-- Linux with an NVIDIA GPU (24 GB) and its driver installed (`nvidia-smi` should work).
-- About 70 GB of free disk (about 110 GB if you choose the large Clef model).
-- `git` and `curl`. Everything else (Python, packages) is installed for you by **uv**, a fast Python
-  installer; the setup installs uv itself if it is missing.
-
-## 3. Step one, while online: download everything
+**Optional: give a Hugging Face token.** No model here needs one. It helps on shared networks, where Hugging Face may slow down
+or block downloads without a login. Make a read-only token at <https://huggingface.co/settings/tokens>, then type:
 
 ```bash
-./setup.sh fetch
+read -rs HF_TOKEN && export HF_TOKEN      # paste the token and press Enter; it is not shown or kept in the shell history
 ```
 
-This takes a while (roughly 55 GB of downloads: the coding model 19 GB, Clef-flash 19 GB, the
-Python packages about 15 GB). **Run it on the GPU machine itself** (or one with the same NVIDIA
-driver), so the GPU versions of the packages are chosen. It:
-1. downloads pydra-ml (the maedbhk fork, branch `master`) and MedPFN, and applies a small set of
-   bug fixes to pydra-ml as one separate, reviewable commit (see section 9);
-2. creates five separate Python environments in `envs/` (separate because their packages
-   conflict): the coding model server, the coding assistant, the ML toolbox, and Clef;
-3. downloads the model files into `models/` and records exactly which versions were downloaded
-   in `locks/`.
+An earlier `hf auth login` is not used. Only `install` uses the token; run `unset HF_TOKEN` after installing.
 
-## 4. Step two: switch the network off and check
+Then choose:
+- **A.** You are already inside an isolated environment, such as a container, a virtual machine or a machine you disconnect.
+- **B.** You are on an ordinary machine or cluster, and want isoenv to make the isolated environment with Apptainer.
+
+### A. Already inside an isolated environment (no Apptainer)
+
+The environment needs x86-64 Linux with glibc 2.38 or newer (such as Ubuntu 24.04), `git`, `curl`, and access to the NVIDIA GPU.
+If it is itself a container, the GPU has to be passed in when it is started, e.g. `docker run --gpus all` or `apptainer shell --nv`.
+
+**1. Install, while the environment has a network.** Each command asks before it uses it:
 
 ```bash
-./setup.sh doctor --require-offline --smoke
+./assistant.sh install          # the assistant and Muse Glimmer
+./ml.sh install                 # optional: machine learning tools
+./clef.sh install               # optional: Clef
 ```
 
-Every line should say `[ok]`. `--smoke` actually runs TabICLv2 on toy data and asks the coding model
-one question, which proves the offline setup works end to end. If a line says `[!!]`, it tells you what
-is missing.
+If it never has a network, install on another machine and copy everything over as in section 6.
 
-> The software is told to stay offline (and never sends usage statistics), but that is a safety
-> rail, not a wall. For a guarantee, block outgoing traffic at the machine or network level.
+**2. Turn the network off and check.** Every line should say `[ok]`:
 
-## 5. Daily use
+```bash
+./assistant.sh doctor --require-offline --smoke
+```
 
-Put your code in `workspace/`, ideally as a git repository (copy it in, or `git clone` from a local
-server):
+**3. Open opencode on your project:**
+
+```bash
+./assistant.sh opencode --dir /path/to/project
+```
+
+**4. When you are done**, free the GPU. The model keeps running after you leave opencode, so that it opens faster next time:
+
+```bash
+./assistant.sh stop
+```
+
+Here isoenv does not isolate anything itself: opencode can reach whatever the environment can.
+
+### B. With Apptainer
+
+isoenv starts a container with no network that sees only isoenv and your project. Section 5 has the details.
+
+**1. Check that Apptainer is there.** On many clusters it is a module, and only works inside a job:
+
+```bash
+apptainer --version || module load apptainer
+```
+
+**2. Install, while online.** Each command asks before it uses the network:
+
+```bash
+./container.sh assistant.sh install      # the assistant and Muse Glimmer
+./container.sh ml.sh install             # optional: machine learning tools
+./container.sh clef.sh install           # optional: Clef
+```
+
+**3. Check, on the GPU machine.** From here on the container has no network. Every line should say `[ok]`:
+
+```bash
+./container.sh check
+./container.sh assistant.sh doctor --require-offline --smoke
+```
+
+**4. Open opencode on your project:**
+
+```bash
+./container.sh assistant.sh opencode --dir /path/to/project
+```
+
+Leaving opencode also stops the model and frees the GPU.
+
+On a cluster, do steps 3 and 4 in an interactive GPU job. "On a Slurm cluster" in section 5 has the commands for MIT ORCD.
+
+### Good to know for both
+
+- The model loads first, then opencode fills the terminal. Type what you want in plain English and press Enter. opencode edits
+  files directly and asks before it runs a command. Type `/exit` to leave.
+- opencode does not commit. Look at what changed with `git diff`, and commit what you want to keep.
+- **To use aider instead**, write `aider` where the commands say `opencode`; `install` sets up both, with the same model. aider
+  saves each change as a git commit, so you can undo it with `git revert`. It also leaves with `/exit`. Section 4 compares the two.
+- Installing needs no GPU, but on a machine without one, put `TORCH_BACKEND=cu128` in front of the `ml.sh` and `clef.sh` installs.
+  Otherwise they get a PyTorch that cannot use a GPU.
+- In a batch job, set `ISOENV_ACCEPT_ONLINE=1` for the install, as nobody can answer the question.
+
+## 1. Get it
+
+```bash
+git clone https://github.com/satra/isoenv.git
+cd isoenv
+```
+
+You need x86-64 Linux, `git`, `curl`, and the NVIDIA driver. Everything else is installed for you, inside
+this folder, by **uv** (a Python installer, itself placed in `bin/` if missing).
+
+## 2. The internet check
+
+Every script first checks whether the machine is connected to the internet. If it is, the script says so and
+asks before doing anything:
+
+```
+[isoenv] This machine is connected to the internet.
+[isoenv] This step does not need it: ./assistant.sh aider
+[isoenv] To be sure nothing leaves the machine, answer no, disconnect, and run it again.
+[isoenv] Go on while connected? [y/N]
+```
+
+- Only `y` or `yes` goes on. Anything else stops, and nothing is run.
+- With no connection there is no question. `install` is the exception: it needs a connection, says so, and asks.
+- One command asks once. Scripts started by an accepted command do not ask again.
+- With no terminal to ask on (a batch job, cron), the script stops. To accept in advance, set
+  `ISOENV_ACCEPT_ONLINE=1` for that job.
+- The assistant is never asked. If the network comes on during a session, the scripts it starts stop, and it is
+  told to tell you.
+- Printing help is the one thing that skips the check.
+
+To find out, the check contacts huggingface.co, pypi.org, github.com, 1.1.1.1 and 8.8.8.8. It sends nothing about you or your
+code. It cannot cover programs started outside these scripts, such as a Jupyter kernel or
+`envs/<name>/bin/python`.
+
+> The programs are also told to stay offline and to send no usage statistics. All of this is a safety rail,
+> not a wall. For a guarantee, use the container (section 5), or block outgoing traffic at the machine or network level.
+
+## 3. Install the assistant
+
+On the GPU machine, while online:
+
+```bash
+./assistant.sh install                      # Muse Glimmer 1.5, the default model
+./assistant.sh install --model coder30b     # or Qwen3-Coder
+```
+
+This downloads llama.cpp (the program that runs the model), aider, opencode and the model. Then disconnect and check:
+
+```bash
+./assistant.sh doctor --require-offline --smoke
+```
+
+Every line should say `[ok]`. `--smoke` asks the model one question.
+
+### Models
+
+| `--model` | Model | File | GPU memory (estimate) | Context |
+|---|---|---|---|---|
+| `glimmer` (default) | Meta Muse Glimmer 1.5 30B, 4-bit | 16 GB | 17 GB, measured | 128K tokens |
+| `coder30b` | Qwen3-Coder 30B, 4-bit | 19 GB | 22 GB | 32K tokens |
+| `coder30b-lite` | the same, 3-bit | 14 GB | 16 GB | 32K tokens |
+
+The model you install last is the one used from then on. To switch between installed models, stop the server and run
+`install --model <name> --only weights` again (nothing is downloaded twice), or set `LLM_PROFILE=<name>` for one command.
+
+**Muse Glimmer** thinks before it answers, so it is slower per answer. `LLM_REASONING` sets how much: `low`, `medium`,
+`high` (the default here) or `xhigh`. Meta publishes three kinds of weights, and isoenv uses the first:
+
+| Weights | GPUs they suit |
+|---|---|
+| 4-bit GGUF (`Muse-Glimmer-1.5-30B-GGUF`) | NVIDIA GPUs with 24 GB or more, including those older than Blackwell (RTX 3090, 4090, A5000, L4) |
+| NVFP4 (`Muse-Glimmer-1.5-30B-NVFP4`) | Blackwell only (RTX 50 series, RTX Pro 6000, B200) |
+| Full precision (`Muse-Glimmer-1.5-30B`, 60 GB) | 80 GB or more (H100, H200, B200) |
+
+The last two need test versions of SGLang or vLLM, usually from a container image, so isoenv does not install them.
+A larger or newer GPU runs the 4-bit file too.
+
+### Older Linux
+
+The ready-made llama.cpp needs glibc 2.38 or newer (Ubuntu 24.04 or later; `ldd --version` shows yours). On an older
+system, `install` compiles it instead, which needs the CUDA toolkit (`nvcc`) and `cmake`.
+
+## 4. Daily use
+
+Put your code in `workspace/`, ideally as a git repository, or point `--dir` at any project folder:
 
 ```bash
 cp -r /path/to/my-project workspace/
-./setup.sh agent                        # starts the coding model, then opens the assistant
+./assistant.sh aider                              # edits files, commits every change
+./assistant.sh opencode                           # agent with a full-screen terminal interface
+./assistant.sh opencode --web                     # the same in a browser on this machine
+./assistant.sh aider --dir ~/code/other-project
 ```
 
-- If `workspace/` holds several projects, choose one: `./setup.sh agent --dir workspace/my-project`.
-- Type requests in plain English. Every change the assistant makes is saved as a git commit,
-  so you can review it (`git log -p`) or undo it (`git revert`).
-- Inside the assistant, `/run run-ml pytest -q` runs your tests in the ML environment.
-- To run anything yourself in the ML environment: `./run-ml <command>`, e.g. `./run-ml pydraml --help`.
+- **aider** changes the files you talk about and saves each change as a git commit, so you can review it (`git log -p`)
+  or undo it (`git revert`).
+- **opencode** works more on its own: it searches the project, edits files, and asks before it runs a command. It
+  does not commit. Its web search and page reading are switched off. The browser version asks for a login: user name
+  `opencode`, password in `run/api_key`.
+- Arguments after `--` go to the program itself: `./assistant.sh opencode -- run "add a test for load_table"`.
 
-### Sharing the GPU (important)
+The model server starts when needed and keeps running. `./assistant.sh stop` frees the GPU, and `./assistant.sh serve`
+starts it again. It answers only on this machine, with a password (`run/api_key`), and speaks the OpenAI protocol, so other
+local tools can use it too.
 
-The coding model fills about 21 of the 24 GB of GPU memory, so large ML jobs can't run at the same
-time. The workflow is: **edit with the assistant, then hand the GPU to your job**:
+The assistant reads `conventions/general.md`. Where `ml.sh` is installed, it also reads the machine learning notes and can
+run code in those environments.
+
+## 5. Run it in a container
+
+`./container.sh` goes in front of any isoenv command. It needs Linux with
+[Apptainer](https://apptainer.org/docs/admin/main/installation.html), but no administrator rights.
 
 ```bash
-cd workspace/my-project
-../../setup.sh run --stop-llm --restore -- pydraml --specfile specs/my-spec.json
+./container.sh assistant.sh install                      # once, online; asks first
+./container.sh check                                     # shows what the container can and cannot reach
+./container.sh assistant.sh doctor --require-offline --smoke
+./container.sh assistant.sh opencode                     # work in workspace/
+./container.sh assistant.sh aider --dir ~/code/project   # work on another project
 ```
 
-Run jobs from your project folder: pydra-ml looks for the data file named in the spec relative
-to the folder you run from, and writes its results (`out-*`, `cache-wf`, `messages`) there.
-
-`--stop-llm` shuts the coding model down (and waits until its memory is free), the job runs, and
-`--restore` starts the coding model again (about half a minute). Other options:
-- `./setup.sh stop` / `./setup.sh serve` stop and start the coding model by hand.
-- `LLM_PROFILE=coder30b-lite` uses a smaller version of the coding model (about 15 GB) so that small
-  jobs can run next to it. Set it both when downloading (`fetch`) and when using it. Code quality is
-  a little lower.
-
-## 6. Running pydra-ml with the foundation models
-
-pydra-ml reads a spec file (JSON) and runs every model in `clf_info` with repeated train/test
-splits, optionally also with shuffled labels (`"permute": [false, true]`) to show what chance
-performance looks like. Example:
-
-```json
-{
-  "filename": "my_data.csv",
-  "x_indices": ["age", "bmi", "lab_a", "lab_b", "site"],
-  "target_vars": ["outcome"],
-  "group_var": null,
-  "n_splits": 5,
-  "test_size": 0.25,
-  "clf_info": [
-    ["pydra_ext.models", "tabicl_v2", {"n_estimators": 8}],
-    ["pydra_ext.models", "TabPFNv25", {}],
-    ["sklearn.ensemble", "RandomForestClassifier", {"class_weight": "balanced"}]
-  ],
-  "permute": [false, true],
-  "oversampling_method": "smote",
-  "feature_selection": false,
-  "gen_feature_importance": false,
-  "gen_permutation_importance": true,
-  "permutation_importance_n_repeats": 5,
-  "permutation_importance_scoring": "average_precision",
-  "gen_shap": false,
-  "nsamples": 50,
-  "l1_reg": "aic",
-  "plot_top_n_shap": 10,
-  "metrics": ["roc_auc_score", "average_precision_score", "balanced_accuracy_score"]
-}
-```
-
-Notes for imbalanced outcomes:
-- With a rare outcome, add `"split_method": "stratified_kfold"` (and `"test_size": null`) so every
-  test split contains some positive cases; the default random split can produce a test split with
-  none, which stops the run. With a grouping column (`group_var`, e.g. subject ID), keep the default.
-- `oversampling_method` can be `null` (none), `"smote"`, `"random_over"`, `"smote_tomek"` or `"smote_enn"`.
-  Resampling is done only on the training part of each split, never on the test part.
-- Prefer `average_precision_score`, `roc_auc_score` and `balanced_accuracy_score` over accuracy.
-- TabICL and TabPFN have no built-in feature importances, so keep `feature_selection` and
-  `gen_feature_importance` false for them. Use **permutation importance** or **SHAP** instead:
-  both work with any model. SHAP is slow with these models: in our test, 1 split, 143 test rows
-  and 6 features took about 3.5 minutes on a 4-core CPU with `nsamples: 50`. Time grows with rows,
-  features and `nsamples`, so start small or use a GPU run.
-- **MedPFN** is available as `pydra_ext.samplers.MedPFNOversampler`. It is not yet an
-  `oversampling_method` choice in pydra-ml; adding it is a good first task for the assistant
-  ("add 'medpfn' to oversample_data, applied to the raw table before one-hot encoding").
-
-## 7. The spec-generator notebook
-
-Keep using Jupyter as you do now; the notebook writes the spec files and `pydraml` runs them.
-
-- To let the notebook use this ML toolbox, register it once, then pick the kernel
-  "Python (agentic-ml, offline)" in Jupyter:
-  ```bash
-  ./setup.sh kernel
-  ```
-- The assistant edits notebook files poorly (they are stored as JSON). Pair the notebook with a
-  plain Python file and let the assistant edit that:
-  ```bash
-  ./run-ml jupytext --set-formats ipynb,py:percent workspace/my-project/spec_generator.ipynb
-  ./run-ml jupytext --sync workspace/my-project/spec_generator.py   # after the assistant's edits
-  ```
-
-## 8. Asking Clef a decision question
-
-Describe your situation and the options in a small JSON file (see `tools/example_decision.json`), then:
-
-```bash
-./setup.sh decide --stop-llm --restore tools/example_decision.json
-```
-
-Loading Clef takes a minute or more, and the command above loads it every time (you can give it
-several files at once; they share one load). To ask many questions, load it once and keep it running:
-
-```bash
-./setup.sh clef-serve --stop-llm          # load once (frees the coding model's GPU memory first)
-./setup.sh decide question1.json          # answers immediately, no loading
-./setup.sh decide question2.json question3.json
-./setup.sh clef-stop                      # free the GPU again; `./setup.sh serve` restarts the coding model
-```
-
-The Clef server listens only on this machine (port 8090, or the next free one; `CLEF_PORT` to choose)
-and needs the same password as the coding model. Clef-flash and the default coding model don't fit on
-the GPU together; with `LLM_PROFILE=coder30b-lite` they might (not yet measured).
-
-Clef returns a probability for each option. Treat it as a second opinion to test with
-cross-validation, not as a statistical result. The default is the smaller **Clef-flash**
-(`CLEF_VARIANT=flash`, 19 GB download, about 6 GB of GPU memory, an estimate); `CLEF_VARIANT=full` downloads the larger Clef
-(54 GB download, about 16 GB of GPU memory, an estimate). Both are shrunk to 4-bit precision when loaded so they fit
-the GPU. (The "clef-4bit" files on Hugging Face are for Apple computers only, so they are not used.)
-Questions with images or videos need the `torchvision` package (installed by `fetch`; if an older
-setup lacks it, text questions still work and `./setup.sh fetch --only envs` while online adds it).
-
-## 9. Changes made to pydra-ml
-
-The setup applies `patches/pydra-ml-fixes.patch` to the fork as one commit named
-"Local fixes from isoenv". Each fix was tested on the fork's breast-cancer example:
-
-| Problem in the fork | Fix |
+| | Inside the container |
 |---|---|
-| `x_indices` was ignored, so every column (including IDs) became a feature, and specs using a subset crashed | only the listed columns are used |
-| `oversampling_method: null` crashed | `null` means no resampling |
-| Turning off feature selection crashed | works |
-| Metrics other than F1/precision/recall (e.g. average precision, balanced accuracy) came out empty | all scikit-learn metrics work |
-| F1/precision/recall used a decision threshold tuned on the test data, which inflates scores | off by default (`adjust_threshold=False`) |
-| With shuffled labels, feature selection could keep zero features and the final model crashed | falls back to the union of selected features |
-| Report crashed with pandas 3, and SHAP plots were labeled with the wrong feature names | fixed |
-| Without feature selection, the final model could silently drop columns (e.g. missing-value indicators) | final model uses every column |
-| A model entry with a 4th element (a grid of settings to search) had stopped working | works again |
-| Multi-class outcomes: ROC AUC failed | uses one-vs-rest; binary-only metrics give a clear message |
-| A model given as a list of steps (e.g. imputer, scaler, model) crashed, and `oversampling_method` was silently ignored for it | lists of steps run as written (sampler steps allowed); combining them with the built-in options gives a clear message |
-| Text columns would be dropped by future pandas versions | detected in a future-proof way |
-| Older specs without the newer keys crashed; the fork's own tests failed | sensible defaults; the fork's tests pass again, plus new ones (6/6) |
+| Network | None. Only `install` has a connection, and it asks first. |
+| Can change | `workspace/`, and the project given with `--dir` (its whole git repository) |
+| Can read | this isoenv folder |
+| Cannot see | the rest of your home folder, other disks, SSH keys, running programs, your environment variables |
 
-To skip the patch: `PYDRA_ML_PATCH=0 ./setup.sh fetch --only repos`. If you edit `vendor/pydra-ml`
-yourself, put your work on a branch (`git switch -c my-work`); re-running `fetch` refuses to touch
-uncommitted or unsaved work.
+The network is off because the container has no connection of its own, so there is no question to answer. The first program
+inside checks this and stops if it finds a connection. If Apptainer cannot turn the network off on your machine, the
+command fails instead of running open.
 
-## 10. The fork compared with upstream pydra-ml
-
-Upstream pydra-ml (github.com/nipype/pydra-ml) has moved on since the fork split from it (March 2025):
-it now uses pydra 1.0, supports imbalanced-learn sampler steps in pipelines, weights skewed
-regression targets (`balance_target`), and fixed several report problems that are still in the fork
-(an invalid between-model comparison test, wrong SHAP summary statistics, SHAP based on labels
-instead of probabilities, unseeded shuffled-label runs, merged names for similar models).
-
-Everything the fork adds can be written as an upstream pipeline, **except stratified splits**:
-
-| Fork spec setting | In upstream |
-|---|---|
-| built-in preprocessing (fill in missing values, one-hot encode text columns, scale) | `pydra_ext.fork_compat.preprocessor` and `.scaler` steps |
-| `oversampling_method` | an imbalanced-learn step, e.g. `["imblearn.over_sampling", "SMOTE", {"random_state": 42}]` |
-| `feature_selection` | a `pydra_ext.fork_compat.select_from_model` step. Cross-validation is identical; the final model selects features on all data instead of combining the per-split choices (`feature_selection_strategy` has no equivalent) |
-| `split_method: "stratified_kfold"` | **no equivalent**: upstream always uses a random (group) split |
-| threshold-tuned F1/precision/recall | not offered (it inflated scores; see section 9) |
-
-### Using upstream pydra-ml
-
-`fetch` also installs upstream pydra-ml, unmodified, in its own environment (`envs/ml-upstream`,
-because it needs pydra 1.0), with the same toolbox: TabICL, TabPFN, MedPFN, skrub, imbalanced-learn.
-To leave it out: `PYDRA_ML_UPSTREAM=0 ./setup.sh fetch`.
-
-Convert a spec written for the fork, and optionally run it on upstream straight away:
+**Give it one more folder** with `--read` (look only) or `--share` (look and change), before the command:
 
 ```bash
-cd workspace/my-project
-../../setup.sh convert specs/my_fork_spec.json                 # writes specs/my_fork_spec_upstream.json
-../../setup.sh convert specs/my_fork_spec.json --run --stop-llm --restore   # convert, free the GPU, run
+./container.sh --read ~/data --share ~/results assistant.sh opencode --dir ~/code/project
 ```
 
-`convert` prints every way the result can differ from the fork (see the table above). It refuses to
-continue in the one case upstream cannot handle: a text column as the first feature column. Other ways to
-use the upstream environment:
-- `./run-upstream <command>` runs anything in it, e.g. `./run-upstream pydraml --specfile spec.json`;
-- `./setup.sh run --upstream --stop-llm --restore -- <command>` is the same with GPU hand-over;
-- `./setup.sh kernel --upstream` adds a Jupyter kernel "Python (agentic-ml-upstream, offline)".
+Your home folder, `/`, and folders that hold isoenv are refused.
 
-Tested by running a spec on the original fork and its converted version on upstream (mixed number
-and text columns with missing values, SMOTE, feature selection, two models, 4 splits): ROC AUC was
-identical to 4 decimals on every split. A second spec (no feature selection, SMOTE-Tomek, a grid of
-settings), converted and run with `setup.sh convert --run` with the network blocked, matched the
-patched fork to 6 decimals on ROC AUC, average precision and balanced accuracy for every split.
+Good to know:
+- During `install` the network is on, and the container can write downloads into this folder, but not change the scripts.
+- Each command starts its own model server and stops it at the end, so the model loads each time. `serve` and
+  `opencode --web` are refused, because nothing outside could reach them. opencode's session history is not kept.
+- The assistant can change any file in a project you share, including tests and `.git/hooks`. Read its changes before you run
+  that project outside the container.
+- The container shares the Linux kernel and the GPU driver with your machine. It is a strong fence against accidents and a
+  misled assistant, not a virtual machine.
+- If the machine cannot use image files, the image is unpacked into a folder instead. If it was downloaded on one machine and
+  fails on another, delete `cache/container/` and run it again.
 
-## 11. Moving everything to a machine with no internet
+### On a Slurm cluster (MIT ORCD)
 
-On the online machine, after `fetch`:
+Clone isoenv onto scratch or project storage, not the home folder: it needs about 25 GB. Then, from the isoenv folder:
 
 ```bash
-./setup.sh bundle /data/agentic-offline.tar
+ISOENV_ACCEPT_ONLINE=1 sbatch slurm/install.sh     # CPU job: downloads the programs and Muse Glimmer
+sbatch slurm/glimmer-test.sh                       # GPU job, after the first has finished
 ```
 
-Copy the file over, then on the offline machine:
+A job has nobody to ask, so `ISOENV_ACCEPT_ONLINE=1` is your yes. The second job checks the isolation, loads the model, asks one
+question, has opencode write a small program and runs it, and reports speed and GPU memory. The last line of
+`isoenv-glimmer-<job>.out` is `PASSED` or `FAILED`. Both use ORCD's partitions; `sbatch` options override them, e.g.
+`sbatch -p mit_preemptable --gres=gpu:h100:1 slurm/glimmer-test.sh`.
+
+To work interactively, start a job with a GPU, load Apptainer, and use the same commands:
 
 ```bash
-mkdir agentic && tar -xf agentic-offline.tar -C agentic && cd agentic
-./setup.sh fetch --offline --only envs      # rebuilds the environments from the included package cache
-./setup.sh doctor --smoke
+srun --pty -p mit_normal_gpu --gres=gpu:l40s:1 -c 8 --mem=48G -t 2:00:00 bash
+module load apptainer/1.4.2
+./container.sh assistant.sh opencode --dir /path/to/project
 ```
 
-The bundle contains everything except `workspace/` (your code) and any pydra-ml result folders,
-including the `uv` program and its own copies of Python, so the offline machine needs nothing
-installed. Both machines need the same kind of processor (x86-64 Linux) and compatible NVIDIA drivers.
+The container also gets around the older Linux on ORCD, where llama.cpp would have to be compiled.
 
-## 12. What has and has not been tested
+## 6. Move everything to a machine with no internet
 
-Tested in a machine without a GPU, with the network blocked:
-- `fetch` building all the environments, then `bundle`, unpacking on a "new machine" with no
-  `uv` or Python installed, and rebuilding everything offline;
-- all tests in the rebuilt environment (extensions and pydra-ml; now 14 and 6);
-- with the real model files: TabICLv2 and TabPFN 2.5 fit and predict; MedPFN oversampling
-  (a 267:19 split became 267:267), including the mixed number/text tables pydra-ml passes;
-- pydra-ml with TabICLv2 inside a spec, including SHAP and permutation importance;
-- aider starting with our settings and instructions; the coding-model server installing with its
-  GPU libraries; re-running `fetch` safely.
+On the online machine, after installing:
 
-Not yet tested, because they need a GPU: the coding model actually answering (llama.cpp or vLLM),
-aider editing code with it, Clef, and the GPU memory figures above.
-Run `./setup.sh doctor --smoke` first; it checks each of these.
+```bash
+./bundle.sh pack /data/isoenv-offline.tar
+```
 
-## 13. Settings
+Copy the file over. On the other machine:
 
-Set these as environment variables, e.g. `LLM_PROFILE=coder30b-lite ./setup.sh fetch`.
+```bash
+mkdir isoenv && tar -xf isoenv-offline.tar -C isoenv && cd isoenv
+./assistant.sh install --offline          # the same for ml.sh and clef.sh, if you installed them
+./assistant.sh doctor --smoke
+```
+
+The bundle leaves out `workspace/` (your code) and pydra-ml results. It includes `uv` and Python, so the other machine
+needs only its NVIDIA driver. Both machines need x86-64 Linux.
+
+## 7. Settings
+
+Set these as environment variables, e.g. `LLM_REASONING=xhigh ./assistant.sh aider`.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `LLM_PROFILE` | `coder30b` | coding model size: `coder30b` (~21 GB) or `coder30b-lite` (~15 GB) |
-| `LLM_BACKEND` | `llamacpp` | program that serves the coding model; `vllm` is the alternative (see below) |
+| `ISOENV_ACCEPT_ONLINE` | not set | `1` accepts an internet connection in advance (section 2) |
+| `HF_TOKEN` | not set | Hugging Face token, used by `install` only. No model here needs one; it avoids limits on downloads without a login |
+| `LLM_PROFILE` | the model installed last | which model to use for this command |
+| `LLM_REASONING` | `high` | how much Muse Glimmer thinks: `low`, `medium`, `high`, `xhigh` |
+| `LLM_PORT`, `CLEF_PORT` | `8080`, `8090` | local ports; the next free one is used if taken |
+| `LLAMA_CPP_TAG`, `LLAMA_CPP_CUDA` | `b13660`, `12.8` | llama.cpp release and its CUDA version |
+| `OPENCODE_VERSION` | `1.19.6` | opencode release |
+| `LLM_BACKEND` | `llamacpp` | `vllm` serves Qwen3-Coder with vLLM instead: slower to start, faster for several assistants at once (`VLLM_GPU_UTIL`, `VLLM_KV_DTYPE`) |
 | `CLEF_VARIANT` | `flash` | `flash` (small) or `full` |
-| `PYDRA_ML_REPO`, `PYDRA_ML_REF` | maedbhk fork, `master` | which pydra-ml to use |
-| `PYDRA_ML_PATCH` | `1` | apply the fixes in section 9 |
-| `PYDRA_ML_UPSTREAM` | `1` | also install upstream pydra-ml (`envs/ml-upstream`); `0` to skip |
-| `PYDRA_ML_UPSTREAM_REPO`, `PYDRA_ML_UPSTREAM_REF` | nipype/pydra-ml, `master` | which upstream to use |
-| `MEDPFN_REF` | `v0.1.0` | MedPFN version |
-| `LLAMA_CPP_CUDA_TAG` | `cu124` | CUDA version of the prebuilt coding-model server |
-| `TORCH_BACKEND` | chosen automatically | force a PyTorch build, e.g. `cu128` (needed only when `fetch` runs on a machine without the target GPU) |
-| `LLM_PORT` | `8080` | local port of the coding model (only reachable from this machine, password-protected). If 8080 is taken by another program, the next free port is used automatically |
-| `CLEF_PORT` | `8090` | local port of the Clef server (`clef-serve`); the next free port is used if it is taken |
+| `PYDRA_ML_UPSTREAM_REPO`, `PYDRA_ML_UPSTREAM_REF` | nipype/pydra-ml, `master` | which pydra-ml to install |
+| `PYDRA_ML_REPO`, `PYDRA_ML_REF`, `PYDRA_ML_PATCH` | maedbhk fork, `master`, `1` | the fork, and whether to apply isoenv's fixes |
+| `MEDPFN_REPO`, `MEDPFN_REF` | huthvincent/MedPFN, `v0.1.0` | which MedPFN |
+| `TORCH_BACKEND` | chosen automatically | force a PyTorch build, e.g. `cu128` |
 
-**llama.cpp or vLLM?** Both can serve the coding model. llama.cpp (the default) starts in under a
-minute and uses a predictable amount of GPU memory, which suits stopping and restarting it for each
-job. vLLM takes a few minutes to start but answers faster when several assistants work at once.
-Choose it with `LLM_BACKEND=vllm` (also `VLLM_GPU_UTIL`, default 0.90 of GPU memory;
-`VLLM_KV_DTYPE`, default `auto`).
+Downloaded programs are checked against known checksums, and Muse Glimmer is pinned to one commit. `locks/` records the exact
+version of everything else.
+
+## 8. If you used `setup.sh`
+
+`setup.sh` still accepts its old commands and passes them to the new scripts, except `fetch` and `doctor`, which each script now
+has for itself. After `git pull`, run `./assistant.sh install --only programs` once: the model server is now llama.cpp's own
+program, not its Python version. The default model is now Muse Glimmer. To keep using the Qwen3-Coder weights you already have,
+run `./assistant.sh install --model coder30b --only programs` instead.
+
+## 9. What has and has not been tested
+
+Tested on a machine without a GPU, with the network blocked except for `install`:
+- the internet check in every script: online and offline, with and without a terminal, and each answer
+  (`python3 -m unittest discover tests` repeats this, with a pretend connection);
+- `./assistant.sh install` for the programs, then serving a tiny stand-in model that has Muse Glimmer 1.5's structure and chat
+  format, with the real llama.cpp release and isoenv's settings;
+- aider, and opencode in the terminal, the browser and as a single command, each editing a file through a stand-in server;
+- `./ml.sh install` with pydra-ml from December 23, 2026 (commit `7c58ed7`), also with `--with-tabpfn`: all tests of pydra-ml and `pydra_ext` pass with
+  scikit-learn 1.10 and 1.9, a spec with categories runs to the end, and converted fork specs give the fork's scores.
+  TabICL's code works with scikit-learn 1.10;
+- `./container.sh` with Apptainer 1.4.2 as an ordinary user: installing the assistant's programs and `ml.sh`, whose pydra-ml tests
+  also pass inside; no route to the internet from inside; files
+  outside the shared folders and isoenv's own scripts out of reach; aider and opencode editing a project; a machine that
+  cannot use image files; and the guard, by starting the container with a network on purpose;
+- packing a bundle, and rebuilding everything from it with no network and no `uv`.
+
+Tested on MIT ORCD on December 29, 2026, on an NVIDIA A100 (80 GB) with the network off:
+- `slurm/install.sh` and `slurm/glimmer-test.sh`, and installing `ml.sh` and `clef.sh` through the container, with their Hugging Face
+  downloads;
+- Muse Glimmer through opencode and aider, each fixing a bug and adding a function in a small project. It used 17 GB of GPU memory
+  with its full 128K context, loaded in about 50 to 75 seconds, and wrote about 50 tokens per second;
+- opencode's terminal interface, both ways described at the top of this page. For way A, that was a plain Apptainer container in which
+  `./assistant.sh` ran directly;
+- Clef-flash with `decide` and `serve` (about 8 GB of GPU memory), TabICLv2, and a small pydra-ml run on the GPU.
+
+Not tested: a GPU with 24 GB, Qwen3-Coder, compiling llama.cpp on older Linux, the vLLM backend, the full Clef model, installing with
+`HF_TOKEN` set, and aider's interactive terminal use with a real model. Run each `doctor` first; it checks most of this.
 
 ## Folder layout
 
 | Folder | Contents |
 |---|---|
-| `workspace/` | your code (the assistant only works here) |
-| `envs/` | the five Python environments: `llm` (coding model server), `agent` (aider), `ml` (fork), `ml-upstream` (upstream pydra-ml), `clef` |
-| `models/` | downloaded model files |
-| `vendor/` | source code: `pydra-ml` (fork + fixes), `pydra-ml-upstream` (unmodified), `MedPFN` |
-| `extensions/` | `pydra_ext`: offline model wrappers, the MedPFN oversampler, skrub helpers, tests |
-| `patches/` | the pydra-ml fixes |
-| `locks/` | exact versions of every package, repository and model downloaded |
-| `cache/` | saved package downloads, so environments can be rebuilt offline |
+| `workspace/` | your code |
+| `slurm/` | the two cluster jobs |
+| `lib/`, `tools/`, `conventions/`, `extensions/`, `patches/` | isoenv itself: the scripts' code, helpers, notes for the assistant, `pydra_ext`, the fork's fixes |
+| `apps/`, `bin/` | llama.cpp and opencode; uv |
+| `envs/` | Python environments: `agent` (aider), `ml-upstream` and `ml` (machine learning), `clef`, `hf` (downloads) |
+| `models/` | model files |
+| `vendor/` | source code of pydra-ml and MedPFN |
+| `locks/` | exact versions of everything downloaded |
+| `cache/` | saved downloads, so environments can be rebuilt offline, and the container image |
+| `run/` | logs, ports, the password and settings of running servers |

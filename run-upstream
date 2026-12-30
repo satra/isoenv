@@ -1,4 +1,3 @@
 #!/usr/bin/env bash
-# Run any command inside the offline upstream pydra-ml environment, e.g.:  run-upstream pydraml --help
-HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
-exec "$HERE/setup.sh" run --upstream -- "$@"
+# Run any command in the environment of current pydra-ml, e.g.:  run-upstream pydraml --help
+exec "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ml.sh" run -- "$@"

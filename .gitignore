@@ -1,5 +1,6 @@
-# created by ./setup.sh fetch (large or machine-specific)
+# created by the install commands (large or machine-specific)
 envs/
+apps/
 models/
 cache/
 vendor/
@@ -7,6 +8,7 @@ run/
 bin/
 locks/
 *.tar
+isoenv-*.out
 *.tar.gz
 __pycache__/
 .pytest_cache/
