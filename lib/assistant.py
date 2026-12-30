@@ -164,8 +164,9 @@ def install_llama() -> None:
         return
     say(f"the ready-made llama.cpp does not run here: {out.splitlines()[-1] if out else 'no message'}")
     if not (shutil.which("nvcc") and shutil.which("cmake")):
-        sys.exit("It needs glibc 2.38 or newer (Ubuntu 24.04 or later). On an older system, install the "
-                 "CUDA toolkit (nvcc) and cmake, then run install again: it will compile llama.cpp here.")
+        sys.exit("It needs glibc 2.38 or newer (Ubuntu 24.04 or later). On an older system, llama.cpp has to be "
+                 "compiled, which needs the CUDA compiler (nvcc) and cmake. README.md, under 'Older Linux', has the "
+                 "commands to get them without administrator rights.")
     say("compiling llama.cpp with CUDA instead (several minutes)")
     src = CACHE / "llama.cpp-src"
     shutil.rmtree(src, ignore_errors=True)

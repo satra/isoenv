@@ -6,6 +6,7 @@ cache/
 vendor/
 run/
 bin/
+build-tools/
 locks/
 *.tar
 isoenv-*.out
