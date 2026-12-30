@@ -12,7 +12,7 @@ running while the machine is connected to the internet (see the README).
 
 | | What you get | Folder |
 |---|---|---|
-| `./ml.sh install` | newest scikit-learn, skrub, imbalanced-learn, SHAP, TabICLv2, and pydra-ml with the pydra version senselab uses | `envs/ml-upstream` |
+| `./ml.sh install` | newest scikit-learn, skrub, statsmodels, imbalanced-learn, SHAP, TabICLv2, and pydra-ml with the pydra version senselab uses | `envs/ml-upstream` |
 | add `--with-tabpfn` | also TabPFN 2.5 and MedPFN (synthetic rows for rare outcomes). MedPFN needs one exact TabPFN version, which does not load with scikit-learn 1.10 and accepts skrub only up to 0.10, so this holds scikit-learn at 1.9 and skrub at 0.10 | `envs/ml-upstream` |
 | add `--with-fork` | also the older maedbhk fork of pydra-ml with isoenv's fixes, TabPFN and MedPFN | `envs/ml` |
 

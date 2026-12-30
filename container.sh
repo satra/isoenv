@@ -119,7 +119,7 @@ done
 
 # The container starts with an empty environment. These are passed in.
 pass() { local v; for v in "$@"; do if [ -n "${!v:-}" ]; then export "APPTAINERENV_$v=${!v}"; fi; done; }
-pass TERM COLORTERM CUDA_VISIBLE_DEVICES LLM_PROFILE LLM_REASONING LLM_BACKEND LLM_PORT VLLM_REPO VLLM_GPU_UTIL VLLM_KV_DTYPE \
+pass TERM COLORTERM CUDA_VISIBLE_DEVICES LLM_PROFILE LLM_CTX LLM_REASONING LLM_BACKEND LLM_PORT VLLM_REPO VLLM_GPU_UTIL VLLM_KV_DTYPE \
   CLEF_VARIANT CLEF_PORT
 who="$(git config user.name 2>/dev/null || true)"; mail="$(git config user.email 2>/dev/null || true)"
 if [ -n "$who" ] && [ -n "$mail" ]; then   # so the assistants' commits carry your name
